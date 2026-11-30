@@ -53,3 +53,7 @@ the commit author.
 
 **Answer (2026-11-18):** (a). Recorded in DECISIONS §9 and
 `docs/author_setup.md` §1.3 step 5.
+
+**Moot per [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md) (2026-11-20):** no bot account. Commits are both authored and
+pushed by the author personally, so the attribution question doesn't
+arise.

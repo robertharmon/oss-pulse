@@ -167,8 +167,10 @@ Applies to both projects; each has its own budget and kill switch
      re-derived.
 4. Find the cause, fix it via PR, and add a guard so it can't recur, such
    as a quota, a lifecycle rule or a Terraform constraint.
-5. If the cause was agent activity in dev, also review what the bot
-   identity did (Cloud Audit Logs) before re-linking.
+5. If the cause was agent activity in dev, review the author's own
+   recent Cloud Shell commands (Cloud Audit Logs) before re-linking —
+   under [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md)
+   the author is the identity that runs every builder-side dev command.
 6. Log it as SEV1.
 
 ### 3.6 Dashboard shows "data unavailable"

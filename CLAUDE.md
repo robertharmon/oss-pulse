@@ -74,10 +74,12 @@ authoritative source if the two ever drift.
 
 ## Current phase
 
-**Agentic build-out** ([ADR 0002](docs/adr/0002-agentic-build-out-and-isolated-dev.md)).
+**Agentic build-out** ([ADR 0002](docs/adr/0002-agentic-build-out-and-isolated-dev.md),
+amended by [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md)).
 Agents build the project on the `build/agentic` integration branch against
-a capped dev GCP project, using their own bot identities. The author
-reviews milestone work and does the first prod bring-up (cutover) by hand.
+a capped dev GCP project. **No bot identities:** the agent proposes
+commands; the author executes them under his own login. The author reviews
+and merges every PR, and does the first prod bring-up (cutover) by hand.
 
 - **Order still matters:** finish the foundation docs (Phase A), then
   scaffolding plus verifier tooling (Phase B, including B11), before
@@ -93,6 +95,10 @@ reviews milestone work and does the first prod bring-up (cutover) by hand.
     fine).
   - Never run anything against the prod project.
   - Never edit `.claude/settings.json` permission rules.
+  - **Never execute `gcloud`, `bq`, `terraform` or other GCP commands
+    directly, and never `git push` or merge PRs.** Propose the command;
+    the author runs it in Cloud Shell or on his own machine and pastes
+    the result back (ADR 0004).
 - **Blocking questions** go in `QUESTIONS.md`. Keep working on unblocked
   items while they wait.
 
@@ -107,8 +113,8 @@ Pulled from `DECISIONS.md` §9 — treat as muscle memory:
   target, `build/agentic`, not `main`. Nothing targets `main` until the
   build-out is done: then one PR, merged with "Rebase and merge"
   (ADR 0002 §4). Milestones are marked with `m<N>-done` tags instead.
-- **Commit authorship:** commits are authored as Robert (`git config
-  user.name/email`), even when the bot account pushes them.
+- **Commit authorship:** commits are authored and pushed by Robert
+  personally (ADR 0004). No bot account.
 - **Branch names:** `type/short-slug` — e.g. `docs/adr-0005-schema`,
   `feat/hourly-ingest`, `fix/sqlfluff-trailing-comma`,
   `chore/add-make-targets`.

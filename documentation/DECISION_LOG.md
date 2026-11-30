@@ -1,6 +1,6 @@
 # Decision Log
 
-> **6 sessions**, most recent 2026-11-18. A session-indexed history of
+> **7 sessions**, most recent 2026-11-20. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -15,6 +15,7 @@
 | 04 | 2026-11-11 | [Agentic Build-Out Setup, A7–A9, and the GH Archive URL Fix](Session04_20261111_agentic_build_out_setup.md) | Foundation & Governance / Infrastructure & Cloud |
 | 05 | 2026-11-18 | [Phase A Close-Out: Cost Model, Security, Ways of Working, Roadmap, Contract IDs](Session05_20261118_phase_a_close_out_cost_security_roadmap.md) | Foundation & Governance / Infrastructure & Cloud / Analytics & Modeling |
 | 06 | 2026-11-18 | [M1 Close, M2 Tooling and Verifiers, Kill Switch, ADR 0003](Session06_20261118_m1_close_m2_tooling_killswitch_adr0003.md) | Foundation & Governance / Infrastructure & Cloud / Data Ingestion / Orchestration & Observability |
+| 07 | 2026-11-20 | [Author Setup Walkthrough and ELI5 of the Gated Items](Session07_20261120_author_setup_walkthrough.md) | Foundation & Governance / Infrastructure & Cloud |
 
 ---
 
@@ -110,6 +111,20 @@ CLAUDE.md, ADRs, session docs.
   test-writer agent. Its audit of the builder-written verifier tests
   found 13 real gaps, all fixed in the scripts (195 tests).
 
+- **S07** `design-only` — What exactly is the author on the hook for before agent work can resume?
+  Discussion-only session: ground-up ELI5 of every author-gated item
+  in `docs/author_setup.md` (GCP projects, billing caps vs. alerts,
+  BigQuery quotas, bot identities, GitHub Environments, Pub/Sub
+  trigger flow, Workload Identity Federation, required vs. advisory
+  CI checks, deny-rule self-reference), followed by an interactive
+  Part 1 walkthrough. The author completed §1.1 (both branch
+  rulesets: `protect-main` tightened with Code Owners review +
+  Repository admin bypass "For PRs only"; `protect-build-agentic`
+  created targeting branch `build/agentic` by pattern, 0 approvals,
+  force-pushes/deletions blocked, empty bypass list) and paused
+  before §1.2. Quiz on the 14 ELI5 topics drafted to
+  `documentation/quizzes/Quiz07_…md`, deferred to Session 08.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -136,6 +151,18 @@ state.
   default, and a `deploy.sh` the author runs in Cloud Shell that applies
   exactly the access matrix's four grants and can publish a drill
   message. Tests by a test-writer agent (32), confirmed red by CI.
+
+- **S07** `in progress` — Can the author start the dev project without reading the full setup doc?
+  Delivered a sequenced playbook of `docs/author_setup.md` Parts 1–2
+  with first-principles explanations of every concept the author
+  hadn't encountered before. §1.1 completed (branch rulesets). Then
+  [ADR 0004](../docs/adr/0004-no-bot-identities-author-in-the-loop.md)
+  (2026-11-20) dropped the bot Google + GitHub accounts and the
+  agent-machine `gcloud` login, collapsing Part 1 to §1.4
+  (repo-security settings + `ci-alerts` environment) and Part 2 to
+  §§2.1–2.3 + §2.5 (dev project, budget, Pub/Sub, quota,
+  `osp-builder-dev` SA and bucket, kill-switch deploy + drill, CI
+  WIF). All remaining author work carries over to Session 08+.
 
 ## Subsystem: Data Ingestion
 
@@ -178,7 +205,9 @@ Scheduling, retries, alerting, dashboards, consumer layer.
 ## Current Outlook
 
 **Where we are:** M1 is done (`m1-done`). M2 is mostly done where it
-doesn't need the cloud, after **S06**.
+doesn't need the cloud. Author setup Part 1 is **in progress** after
+**S07** — both GitHub rulesets configured; bot accounts, agent-machine
+credential swap, and repo security settings remain.
 - `main` is still at `baseline-pre-agentic`.
 - `build/agentic` has the toolchain, 12 CI jobs, the B11 verifiers, the
   agent definitions, a lock hook, the kill-switch code, and ADR 0003
@@ -186,14 +215,22 @@ doesn't need the cloud, after **S06**.
 - No cloud resources exist yet.
 
 **What's open:**
-- **Next session, first:** confirm the lock hook denies the builder a
-  test-file write, and that the four agent types are registered (both
-  load at session start).
-- **Author actions** (`docs/author_setup.md`, in order):
-  1. Part 1: rulesets, bot accounts, repo security settings;
-  2. Part 2: dev project, quota, identities;
-  3. deploy and drill the dev kill switch;
-  4. make the 12 CI jobs required checks.
+- **Next session, first two actions:**
+  1. Grade the deferred ELI5 quiz from S07
+     (`documentation/quizzes/Quiz07_…md`).
+  2. Confirm the lock hook denies the builder a test-file write (the
+     four agent types showed up as registered in S07's agent listing,
+     which closes half of the `lock-hook-live-check` memory).
+- **Author actions** (`docs/author_setup.md`, under ADR 0004), picking
+  up after §1.1:
+  1. §1.4: repo-security settings and `ci-alerts` environment. (§§1.2
+     and 1.3 are "removed" markers now.)
+  2. Part 2 in order: dev project, Pub/Sub topic, budget, BigQuery
+     quota, `osp-builder-dev` SA + bucket, deploy and drill the dev
+     kill switch, WIF for CI. (§2.4 agent-machine gcloud login is
+     removed.)
+  3. Make each verifier job a required status check in
+     `protect-build-agentic` as it lands.
 - **B11 remaining:** the contract ↔ dbt diff (M4), the access matrix ↔
   Terraform diff (M5), retention checks, and the required-check drills.
 
