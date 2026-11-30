@@ -1,6 +1,6 @@
 # Decision Log
 
-> **7 sessions**, most recent 2026-11-20. A session-indexed history of
+> **8 sessions**, most recent 2026-11-30. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -16,6 +16,7 @@
 | 05 | 2026-11-18 | [Phase A Close-Out: Cost Model, Security, Ways of Working, Roadmap, Contract IDs](Session05_20261118_phase_a_close_out_cost_security_roadmap.md) | Foundation & Governance / Infrastructure & Cloud / Analytics & Modeling |
 | 06 | 2026-11-18 | [M1 Close, M2 Tooling and Verifiers, Kill Switch, ADR 0003](Session06_20261118_m1_close_m2_tooling_killswitch_adr0003.md) | Foundation & Governance / Infrastructure & Cloud / Data Ingestion / Orchestration & Observability |
 | 07 | 2026-11-20 | [Author Setup Walkthrough and ELI5 of the Gated Items](Session07_20261120_author_setup_walkthrough.md) | Foundation & Governance / Infrastructure & Cloud |
+| 08 | 2026-11-30 | [ADR 0004 Cascade, Lock-Hook Live Check, and Author Setup §1.4 Close](Session08_20261130_adr0004_cascade_part1_close.md) | Foundation & Governance / Infrastructure & Cloud |
 
 ---
 
@@ -125,6 +126,21 @@ CLAUDE.md, ADRs, session docs.
   before §1.2. Quiz on the 14 ELI5 topics drafted to
   `documentation/quizzes/Quiz07_…md`, deferred to Session 08.
 
+- **S08** `closed` — Can Part 1 of author setup close out before Part 2 begins?
+  Landed PR #48 (the ADR 0004 doc cascade, 16 files, author merged
+  into `build/agentic` as `8a699c3`) so every tracker and operating
+  doc matches "no bots; author in the loop". Confirmed the lock hook
+  denies the builder Write and Edit on test paths (both halves of the
+  `lock-hook-live-check` memory closed; memory retired). Walked the
+  author through `author_setup.md` §1.4 interactively: Private
+  vulnerability reporting, Dependabot alerts, Secret Protection
+  (secret scanning + push protection in one umbrella), Actions
+  SHA-pinning with an explicit third-party allowlist
+  (`astral-sh/setup-uv`, `hashicorp/setup-terraform`,
+  `google-github-actions/auth`), and the `ci-alerts` environment
+  scoped to `main` + `build/agentic`. Part 1 of author setup is now
+  complete; Quiz 07 was explicitly declined.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -163,6 +179,20 @@ state.
   §§2.1–2.3 + §2.5 (dev project, budget, Pub/Sub, quota,
   `osp-builder-dev` SA and bucket, kill-switch deploy + drill, CI
   WIF). All remaining author work carries over to Session 08+.
+
+- **S08** `author setup Part 1 done` — Which §1.4 controls does GitHub actually surface now, and is CI compatible with them?
+  Enabled Private vulnerability reporting, Dependabot alerts, and
+  Secret Protection (GitHub's current umbrella for secret scanning +
+  push protection). Chose Actions permissions option 2 (robertharmon
+  + select non-robertharmon) + the "Allow actions created by GitHub"
+  checkbox + an explicit third-party allowlist (three namespaces,
+  each with `@*`) + require-SHA-pinning — this lets our existing
+  SHA-pinned `actions/*`, `astral-sh/setup-uv`, `hashicorp/setup-terraform`
+  jobs keep working and preemptively covers `google-github-actions/auth`
+  for M3+. Created `ci-alerts` environment, no reviewers, deployment
+  branches `main` and `build/agentic` (not a repo secret, because
+  that would let any branch's workflow read `SLACK_WEBHOOK_URL`
+  once it's added at C7).
 
 ## Subsystem: Data Ingestion
 
@@ -205,34 +235,38 @@ Scheduling, retries, alerting, dashboards, consumer layer.
 ## Current Outlook
 
 **Where we are:** M1 is done (`m1-done`). M2 is mostly done where it
-doesn't need the cloud. Author setup Part 1 is **in progress** after
-**S07** — both GitHub rulesets configured; bot accounts, agent-machine
-credential swap, and repo security settings remain.
+doesn't need the cloud. **Author setup Part 1 is now closed** after
+**S08**: branch rulesets (§1.1, from S07) and repo-security settings +
+`ci-alerts` environment (§1.4). §§1.2, 1.3 are "removed" markers under
+ADR 0004 and need no author action.
 - `main` is still at `baseline-pre-agentic`.
-- `build/agentic` has the toolchain, 12 CI jobs, the B11 verifiers, the
-  agent definitions, a lock hook, the kill-switch code, and ADR 0003
-  applied across the docs.
+- `build/agentic` is at `8a699c3` (the ADR 0004 cascade) and carries the
+  toolchain, 12 CI jobs, the B11 verifiers, the agent definitions, a
+  lock hook verified live, the kill-switch code, and ADR 0003 applied
+  across the docs.
 - No cloud resources exist yet.
 
 **What's open:**
-- **Next session, first two actions:**
-  1. Grade the deferred ELI5 quiz from S07
-     (`documentation/quizzes/Quiz07_…md`).
-  2. Confirm the lock hook denies the builder a test-file write (the
-     four agent types showed up as registered in S07's agent listing,
-     which closes half of the `lock-hook-live-check` memory).
-- **Author actions** (`docs/author_setup.md`, under ADR 0004), picking
-  up after §1.1:
-  1. §1.4: repo-security settings and `ci-alerts` environment. (§§1.2
-     and 1.3 are "removed" markers now.)
-  2. Part 2 in order: dev project, Pub/Sub topic, budget, BigQuery
-     quota, `osp-builder-dev` SA + bucket, deploy and drill the dev
-     kill switch, WIF for CI. (§2.4 agent-machine gcloud login is
-     removed.)
-  3. Make each verifier job a required status check in
-     `protect-build-agentic` as it lands.
+- **Next session: author setup Part 2 in order:**
+  1. §2.1 — create `oss-pulse-dev-<yyyy>`, link billing, create Pub/Sub
+     topic `osp-budget-dev`, set the $2 budget with 50%/100% email alerts
+     and the Pub/Sub notification channel, set the BigQuery query quota
+     at 10 GB/day, test the `iam.serviceAccountKeyExpiryHours` org policy.
+  2. §2.2 — create `osp-builder-dev` (no `serviceAccountTokenCreator`
+     grant under ADR 0004), create `osp-raw-events-dev` bucket with UBLA
+     and a 7-day lifecycle, grant `storage.objectUser`.
+  3. §2.3 — deploy and drill the kill switch (`killswitch/deploy.sh`
+     simulate then live).
+  4. §2.5 — create `osp-ci-dev` SA, workload-identity pool + provider,
+     `workloadIdentityUser` grant; add `GCP_DEV_WIF_PROVIDER` and
+     `GCP_DEV_CI_SA` as GitHub repo variables.
+- **After Part 2:** make each verifier job a required status check in
+  `protect-build-agentic`, and add CI checks to the `protect-main`
+  ruleset (`OPEN_LOOPS.md`).
 - **B11 remaining:** the contract ↔ dbt diff (M4), the access matrix ↔
   Terraform diff (M5), retention checks, and the required-check drills.
+- **Quiz 07** explicitly declined in S08; file remains but is not
+  scheduled.
 
 **What's next:** M3 ingest code (ADR 0003 shape), test-first. It waits on
 M2's checks being required in the rulesets.
