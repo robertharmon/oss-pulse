@@ -261,13 +261,15 @@ phase, the cloud account mirrors what the operating docs promise.
   notification unlinks billing on the dev project, and re-linking restores
   it.
 
-- [ ] **C10. Agent identities** *(author)* — bot Google account, bot GitHub
-  account with write access, and the dev-only `osp-builder-dev` service
-  account with token-minting granted to the bot (ADR 0002 §2). Done when:
-  the agent's machine has no author login (including in Windows Credential
-  Manager), the bot can query dev BigQuery, gets 403 on billing, and a
-  bot-opened PR into `main` can't be merged without the author's approval.
-  Once prod exists, it also gets 403 on every prod resource.
+- [ ] **C10. Dev build identity** *(author)* — the dev-only
+  `osp-builder-dev` service account, created and granted per the access
+  matrix §4.1 (ADR 0002 §2 as amended by [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md)).
+  No bot accounts: the agent machine holds no GCP credential, and
+  `osp-builder-dev` is only attached to the dev Cloud Run jobs on their
+  first test runs — no user impersonates it. Done when: the service
+  account exists with `bigquery.dataEditor` + `bigquery.jobUser` on the
+  project and `storage.objectUser` on `osp-raw-events-dev`, and the
+  author confirms the agent machine has no `gcloud` login.
 
 ## Phase D — Walking-skeleton smoke test
 
@@ -326,3 +328,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-11-18 | A10 (roadmap, `docs/roadmap.md`) and A13 (ways of working) closed, both approved by the author. Phase A is complete. |
 | 2026-11-18 | B1–B6, B8, B9 closed (PRs #27–#29, #32–#34, #36), each with a planted-bad-input drill; D1 (walking-skeleton module passes lint, type check and tests in CI) and D4 (CI red on a planted lint error, then green; PR #35, closed unmerged) closed. |
 | 2026-11-18 | B11 in progress: red proof, no-mixed-commits, failure-mode coverage (shrink-only baseline), executable docs, workflow policy, subagent definitions and the lock hook landed (#38–#41, #43), then were independently audited (#46). C9 in progress: function, tests and deploy script landed (#42); deploy and drill are the author's. |
+| 2026-11-20 | [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md): C10 "Agent identities" simplified to just `osp-builder-dev`. No bot Google or bot GitHub accounts. |

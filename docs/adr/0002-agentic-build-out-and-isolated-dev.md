@@ -1,5 +1,7 @@
 # ADR 0002 — Agentic build-out with isolated agent identities and a capped dev project
 
+> **§2 and parts of §4 superseded by [ADR 0004](0004-no-bot-identities-author-in-the-loop.md).** The rest stands.
+>
 > **Status:** Accepted
 > **Date:** 2026-11-11
 > **Authors:** Robert Harmon

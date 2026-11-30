@@ -61,9 +61,11 @@ Two environments only: `dev` and `prod`, **each in its own GCP project**
 
 - `dev` lives in `oss-pulse-dev-<yyyy>`. It's the working environment
   for the author and for agents. Loose data, loose schedules, capped
-  spend (§1). Agents reach it only through their own bot identity, which
-  can use BigQuery and the dev bucket and nothing else. Datasets suffixed
-  `_dev`.
+  spend (§1). Under [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md)
+  agents hold no GCP credential; every dev action is run by the author
+  in Cloud Shell. `osp-builder-dev` is the attached identity on the dev
+  Cloud Run jobs; it reaches only BigQuery and the dev bucket. Datasets
+  suffixed `_dev`.
 - `prod` lives in `oss-pulse-<yyyy>`. It's the "running pipeline"
   environment, scheduled by the orchestrator. Datasets suffixed `_prod`.
   Agents have no credentials for this project.
@@ -115,8 +117,9 @@ Zero secrets in the repo. Ever. Not in `.env` files, not in
 
 - Pipeline secrets live in Google Secret Manager. The exceptions, each
   listed with its reason in `docs/security.md` §3: the dashboard key
-  (Streamlit secrets), CI's Slack webhook (a GitHub Actions environment
-  secret), and the bot's GitHub token (the agent machine's keyring)
+  (Streamlit secrets) and CI's Slack webhook (a GitHub Actions
+  environment secret). (The bot GitHub token exception was removed by
+  [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md).)
 - CI reads them from GitHub Actions secrets, scoped per environment
 - Local dev reads them via `gcloud secrets versions access` — never from a
   file
@@ -210,12 +213,12 @@ spawns a test before the fix merges.
   the `baseline-pre-agentic` tag until the build-out is done, then gets
   one PR from `build/agentic`, merged with **"Rebase and merge"** so `main`
   stays linear and keeps every PR's commit.
-- **Commits stay authored by Robert when a bot pushes them.** The agent's
-  machine keeps `git config user.name/email` set to Robert; the bot
-  account only pushes branches, opens PRs, and merges into
-  `build/agentic`. The author does the final merge into `main`, so
-  `main`'s history shows him. The bot is visible only as the opener and
-  merger of `build/agentic` PRs.
+- **Commits are authored and pushed by the author, as himself** ([ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md),
+  superseding the earlier bot-push arrangement). There is no bot GitHub
+  account and no bot Google account. The agent proposes commits and PR
+  bodies; the author runs `git push` and clicks the merge button on both
+  `build/agentic` and (once) `main`. Every `main` and `build/agentic`
+  commit shows Robert as both author and committer.
 - **No AI-assistant attribution.** Commits never carry
   `Co-Authored-By: Claude ...` (or any other AI co-author) trailers. Pull
   request descriptions never carry "Generated with Claude Code" or
@@ -281,3 +284,4 @@ Anything in this list requires its own ADR before scope changes.
 | 2026-11-18 | §9: one final `build/agentic` → `main` promotion via "Rebase and merge" (no per-milestone promotions); commits stay authored by Robert when the bot pushes (QUESTIONS Q1 answer). | [0002](docs/adr/0002-agentic-build-out-and-isolated-dev.md) |
 | 2026-11-18 | §5: dashboard read-only key named as the one key-file exception (Streamlit secrets only, 90-day rotation), replacing "keys live in Secret Manager". | — |
 | 2026-11-18 | §10: deploy commands updated for Cloud Run jobs (ADR 0003). | [0003](docs/adr/0003-ingest-and-build-as-cloud-run-jobs.md) |
+| 2026-11-20 | §9: no bot accounts; commits are authored and pushed by Robert personally (supersedes the "bot pushes" arrangement from 2026-11-18). | [0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md) |

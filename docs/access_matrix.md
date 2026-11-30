@@ -12,10 +12,13 @@
 > same PR.
 >
 > Environments, agent identities and spending caps come from
-> [ADR 0002](adr/0002-agentic-build-out-and-isolated-dev.md):
+> [ADR 0002](adr/0002-agentic-build-out-and-isolated-dev.md), amended
+> by [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md):
 > - dev lives in `oss-pulse-dev-<yyyy>`, prod in `oss-pulse-<yyyy>`;
 > - both are billed and hard-capped;
-> - agents reach dev only, through their own bot identity.
+> - **no bot identities exist.** The agent machine holds no GCP
+>   credential; every GCP action is run by the author under his own
+>   login. CI reaches dev through WIF, which never used a bot.
 
 ---
 
@@ -30,8 +33,7 @@
 - **No service-account key files**, with one documented exception (§6).
   - Cloud Run services use their attached identity.
   - GitHub Actions uses Workload Identity Federation (short-lived tokens).
-  - The agent's bot account can only mint tokens for one dev service
-    account.
+  - The agent machine holds no GCP credential at all ([ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md)).
 - **No credential on the agent's machine reaches prod, billing, or IAM.**
 - **Every grant states why it exists.**
 - **Be honest about all-powerful identities.** Where an identity is
@@ -49,9 +51,8 @@ numeric ID, `1406578436` (owner ID `1310922`), not its name.
 
 | Principal | Member string | Env | Used by |
 |---|---|---|---|
-| Author | `user:<author-email>` | dev, prod | The author, from the Console, Cloud Shell, or the cutover session |
-| Bot Google account | `user:<bot-email>` | dev | The AI build agent's `gcloud` login. Its only grant is minting tokens for `osp-builder-dev`. |
-| Build agent SA | `serviceAccount:osp-builder-dev@oss-pulse-dev-<yyyy>.iam.gserviceaccount.com` | dev | What the agent actually acts as |
+| Author | `user:<author-email>` | dev, prod | The author, from the Console, Cloud Shell, or the cutover session. Also the only identity that runs builder-side `gcloud`/`bq` commands in dev (ADR 0004). |
+| Build agent SA | `serviceAccount:osp-builder-dev@oss-pulse-dev-<yyyy>.iam.gserviceaccount.com` | dev | Attached to the dev Cloud Run jobs on their first test runs. Not held by any user; the agent machine never impersonates it (ADR 0004). |
 | Dev CI SA | `serviceAccount:osp-ci-dev@oss-pulse-dev-<yyyy>.iam.gserviceaccount.com` | dev | GitHub Actions PR checks that need real BigQuery |
 | Ingest SA | `serviceAccount:osp-ingest-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Run ingest job runtime |
 | dbt SA | `serviceAccount:osp-dbt-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Run dbt job runtime |
@@ -96,13 +97,17 @@ actually guards prod:
 - **`prod-apply` / `prod-deploy`:** the author is a required reviewer,
   **and** deployment is limited to the `main` branch.
 
-The bot has write access but not admin, so it can't change these settings.
+Under [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md) no
+bot GitHub account exists; the author is the only identity on the repo
+and is the one who configures these settings.
 
 ## 3. What "dev" hosts
 
 The dev project is billed but capped (DECISIONS §1).
-- **The agent can only use BigQuery and one bucket**, `osp-raw-events-dev`,
-  so that's all it builds against.
+- **The agent proposes BigQuery and storage commands; the author runs
+  them** under his own Owner login (ADR 0004). Work still targets only
+  BigQuery and `osp-raw-events-dev` — the scope the ADR-0002 bot would
+  have had — because the dev project contains nothing else to touch.
 - **The only other thing in dev is the kill switch:** one Cloud Run
   function, plus its Pub/Sub topic and budget, deployed by the author.
 - Pipeline Cloud Run services, Scheduler, Secret Manager and alerting are
@@ -140,9 +145,8 @@ Condition):
 
 | Member | Scope | Role | Condition | Why |
 |---|---|---|---|---|
-| `user:<author-email>` | `project:oss-pulse-dev-<yyyy>` | `roles/owner` | - | Someone must own it. |
-| `user:<bot-email>` | `sa:osp-builder-dev` | `roles/iam.serviceAccountTokenCreator` | - | The bot's only power: minting short-lived tokens for the build SA. No project role at all. |
-| `serviceAccount:osp-builder-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/bigquery.dataEditor` | - | Read and write every dev dataset, including the author-created `osp_*_dev`, and create scratch datasets (see §3 for the implicit ownership that brings). |
+| `user:<author-email>` | `project:oss-pulse-dev-<yyyy>` | `roles/owner` | - | Someone must own it. Also the identity that runs builder-side BigQuery and storage commands (ADR 0004 removed the bot Google account's token-creator grant). |
+| `serviceAccount:osp-builder-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/bigquery.dataEditor` | - | Attached identity for the dev Cloud Run jobs' first test runs. Read and write every dev dataset, including the author-created `osp_*_dev`. No user impersonates it (ADR 0004). |
 | `serviceAccount:osp-builder-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/bigquery.jobUser` | - | Run queries and load jobs. |
 | `serviceAccount:osp-builder-dev@…` | `bucket:osp-raw-events-dev` | `roles/storage.objectUser` | - | Test the ingest GCS step for real. Read, write, overwrite. |
 | `serviceAccount:osp-ci-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/bigquery.dataEditor` | - | Each PR run creates a throwaway dataset, loads the checked-in fixtures into it, builds, and deletes it. It doesn't read shared dev tables, which expire weekly. |
@@ -200,8 +204,8 @@ which only the author merges into.
 **Not granted, on purpose:**
 - Nobody but the author has `owner` or billing roles. Nobody but the author
   and the kill-switch identities can touch billing.
-- The bot account and `osp-builder-dev` have nothing in prod, and no IAM,
-  Secret Manager or Cloud Run roles anywhere.
+- `osp-builder-dev` has nothing in prod, and no IAM, Secret Manager or
+  Cloud Run roles anywhere. (There is no bot account under ADR 0004.)
 - `osp-dbt-prod` has no GCS access. dbt reads raw from BigQuery, never from
   the bucket.
 - `osp-dashboard-prod` has nothing outside `osp_analytics_prod`. (Inside
@@ -251,9 +255,9 @@ disagree, §4 wins.
 | Item | Lives in | Notes |
 |---|---|---|
 | `osp-dashboard-prod` key JSON | Streamlit Community Cloud app secrets | **The one key-file exception.** Streamlit Community Cloud can't use Workload Identity Federation. Read-only on `osp_analytics_prod`, with a **per-user BigQuery query quota** so a leaked key can't use up the project's 10 GB/day and stall dbt. DECISIONS §5 names this exception; `docs/security.md` §3.1 sets the handling and the 90-day rotation. |
-| Bot GitHub account's classic token (`repo`, `workflow`) | The agent machine's `gh` login | Limited by the bot's **write** (not admin) role, 90-day expiry (`docs/author_setup.md` §1.3). Fine-grained tokens can't act on a personal repo the bot only collaborates on. Can't change rulesets, environments or secrets. |
-| Bot Google account's login | The agent machine's `gcloud` config | Can only mint tokens for `osp-builder-dev` (§4.1). |
-| Slack webhook for CI alerts | GitHub Actions **environment** secret `SLACK_WEBHOOK_URL`, environment `ci-alerts`, deployment branches `main` and `build/agentic` only | A repo-level secret could be read by any workflow the bot pushes to an agent branch. Scoping it to an environment on protected branches closes that. |
+| Author's GitHub login | The agent machine's `gh` login | Under [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md) no bot GitHub account exists; the author's own login is the only one on the repo. `main`'s required-approval rule is what limits blast radius here — a push to `main` requires an approving review that the author would have to click through. |
+| Author's GCP access | The author's browser (Cloud Console / Cloud Shell) | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): **no GCP credential is present on the agent machine.** Every GCP action is run by the author in Cloud Shell. |
+| Slack webhook for CI alerts | GitHub Actions **environment** secret `SLACK_WEBHOOK_URL`, environment `ci-alerts`, deployment branches `main` and `build/agentic` only | A repo-level secret could be read by any workflow pushed to an agent branch. Scoping it to an environment on protected branches closes that. |
 | WIF provider name, service-account emails | GitHub Actions variables (not secrets) | Identifiers, not credentials. |
 
 **Public-repo note:**
@@ -274,8 +278,8 @@ disagree, §4 wins.
 - **`docs/access_matrix.md` and `terraform/**` are CODEOWNERS-protected.**
   An agent can propose an access change, but the author approves it.
 - **Prod grants are applied only by `prod-apply`** (author-approved,
-  `main` only). **Dev grants to the bot or to `osp-builder-dev` are applied
-  by the author by hand** (`docs/author_setup.md`), never by the agent.
+  `main` only). **Dev grants to `osp-builder-dev` are applied by the
+  author by hand** (`docs/author_setup.md`), never by the agent.
 - **Adding a principal** means a new row in §2 and its grants in §4. Never
   a broader grant on an existing identity "to make it work."
 
@@ -283,6 +287,7 @@ disagree, §4 wins.
 
 | Date | Change |
 |---|---|
+| 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): removed bot Google account principal and its `serviceAccountTokenCreator` grant on `osp-builder-dev`; §6 bot-token/`gcloud`-login rows replaced by author-login rows; preamble and §3/§4.1 updated to say the author runs builder-side dev commands. No Terraform changes. |
 | 2026-11-18 | ADR 0003: ingest and dbt are Cloud Run jobs; `run-job:` scope type added; Scheduler's grants move to the jobs. |
 | 2026-11-18 | §4.2/§5: dashboard read scope stated honestly (whole analytics dataset). §6: Slack webhook becomes an environment secret on protected branches. |
 | 2026-11-18 | §6: bot token corrected to a classic token (matches author_setup §1.3); dashboard key row points to `security.md` §3.1. |

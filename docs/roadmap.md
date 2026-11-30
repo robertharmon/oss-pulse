@@ -117,10 +117,13 @@ author clears that batch sets the pace of those milestones.
 **Order matters here:** author setup Part 1 → Part 2 (including CI's dev
 identity) → kill switch live → anything that queries dev BigQuery.
 
-- [ ] **Author setup Part 1:** branch rules, bot accounts, repo security
-  settings, `ci-alerts` environment (author_setup §1.1–1.4).
-- [ ] **Author setup Part 2:** dev project, quota, bucket, agent identity
-  (C1/C2/C10 for dev), and **CI's dev identity and WIF pool** (§2.5).
+- [~] **Author setup Part 1:** branch rules (done 2026-11-20, §1.1), repo
+  security settings and `ci-alerts` environment (author_setup §1.2 under
+  ADR 0004; no bot-account steps).
+- [ ] **Author setup Part 2:** dev project, quota, bucket, build identity
+  (C1/C2/C10 for dev, no bot Google account per [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md)),
+  and **CI's dev identity and WIF pool** (§2.5). No agent-machine gcloud
+  login.
 - [~] **C9 kill switch, dev.** (Code, tests and deploy script done in #42; the author deploys and drills.) The agent writes the function and deploy
   script; the author deploys it and runs the drill. **Live before any
   agent BigQuery work in dev.**
@@ -355,3 +358,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-11-18 | Signed off by the author. M1: A10, A13 and the contract additions done; only the `architecture.md` drift fix remains. |
 | 2026-11-18 | M1 done (tag `m1-done`). M2: B1–B6, B8, B9, D1, D4 done. |
 | 2026-11-18 | M3: ingest ADR done (ADR 0003). M2: C9 kill-switch code done (deploy is the author's). |
+| 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): M2 "author setup Part 1" bullets simplified (no bot accounts; §1.1 branch rulesets completed); Part 2 drops the agent-machine `gcloud` login. |

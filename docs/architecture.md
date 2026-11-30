@@ -294,8 +294,11 @@ policies are in the [security doc](security.md).
 - **Prod is guarded outside IAM, too.** Terraform apply and deploys run
   only from `main`, through GitHub Environments that need the author's
   approval.
-- **Agents have no prod credentials at all.** The build agent's bot
-  identity reaches only BigQuery and one bucket in the dev project.
+- **Agents have no GCP credentials at all** ([ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md)).
+  The agent machine holds no `gcloud` login — neither the author's nor
+  a bot's. Every dev and prod GCP action is run by the author in Cloud
+  Shell. The only GCP identity scoped to the agent is `osp-builder-dev`,
+  attached to the dev Cloud Run jobs; no user impersonates it.
 - **Humans:** the author is Owner of both projects (a solo project can't
   avoid that), and keeps that login off the agent's machine. There's no
   separate reviewer identity.
@@ -334,3 +337,4 @@ Otherwise, re-read alongside ADR 0001 at its 2027-04-05 checkpoint.
 | 2026-10-05 | Initial version (A5). |
 | 2026-11-18 | Drift fix (roadmap M1): hourly ingest plus a daily dbt build from its own Scheduler job; ingest no longer invokes dbt; Great Expectations in ingest; Zstandard Parquet; retention per table instead of "keep forever"; measured file sizes and publication time; no `PushEvent` in the trace; retries inside ingest, not Cloud Run or Scheduler; no Dockerfile story (DECISIONS §10); `raw_ingest_audit`, the language lookup and the kill switch added; security summary aligned with the access matrix (dbt never reads GCS, no reviewer identity, author is Owner, dashboard key in Streamlit secrets); pointers to the docs that now exist. |
 | 2026-11-18 | ADR 0003 applied: ingest and dbt are Cloud Run jobs; `stg_events` is a view; build window capped at 4 catch-up days. |
+| 2026-11-20 | §7 (security boundaries): under [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md), the agent machine has no GCP credentials. All GCP actions go through the author in Cloud Shell. |

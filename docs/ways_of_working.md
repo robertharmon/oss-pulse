@@ -17,8 +17,8 @@
 
 | Role | Who | Does | Doesn't |
 |---|---|---|---|
-| **Author** | Robert | Sets scope. Approves specs, expected test outputs, and changes to check-defining files (CODEOWNERS). Answers `QUESTIONS.md`. Creates accounts and sets repo rules. Reviews each milestone. Merges `build/agentic` into `main` and runs the prod cutover. | Review every PR. Write most of the code. |
-| **Builder** | The main Claude session | Picks the next item, writes code and docs, runs the per-PR loop (§3), merges into `build/agentic`, keeps the trackers current. | Create accounts, touch billing, run IAM changes, touch prod, or edit `.claude/settings.json` permissions (CLAUDE.md "Agent hard limits"). |
+| **Author** | Robert | Sets scope. Approves specs, expected test outputs, and changes to check-defining files (CODEOWNERS). Answers `QUESTIONS.md`. Creates accounts and sets repo rules. Runs every `git push`, `gcloud`, `bq` and `terraform` command the agent proposes. Reviews and merges every PR into `build/agentic`. Merges `build/agentic` into `main` and runs the prod cutover. | Review every proposed file edit before it's written locally. Write most of the code. |
+| **Builder** | The main Claude session | Picks the next item, writes code and docs, runs the per-PR loop (§3), **proposes** pushes and merges (the author executes them), keeps the trackers current. | Create accounts, touch billing, run IAM changes, touch prod, edit `.claude/settings.json` permissions, execute `git push`, click merge, or run any `gcloud`/`bq`/`terraform` command directly (CLAUDE.md "Agent hard limits"; [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md)). |
 | **Test-writer** | Subagent | Writes failing tests from the spec and interfaces only. Never sees the implementation. | Fix code. |
 | **Reviewer** | Subagent | Reads the diff plus the spec, hunts for bugs and for weakened, skipped or deleted checks. Gets none of the builder's reasoning. | Approve its own suggestions. |
 | **Spec-reconstructor** | Subagent | Reads only the code, writes the contract entry it implies. A script diffs the structured fields (grain, columns, types, tests) against `docs/data_contract.md`; the reviewer judges any prose differences. | See the contract first. |
@@ -53,9 +53,13 @@ changes, and milestone review.
   it's two PRs (CONVENTIONS §6).
 - **Blocked on the author?** Write the question in `QUESTIONS.md` with a
   recommendation (§5), then move to the next unblocked item. Don't wait.
-- **PRs waiting for the author's approval** (they touch CODEOWNERS paths)
-  are batched: one message listing them, at most once a day. Meanwhile
-  the builder works on items that don't need approval.
+- **Every PR needs the author's merge click** (ADR 0004, superseding the
+  ADR-0002 "bot merges" arrangement). CODEOWNERS no longer sorts PRs by
+  who can merge — it stays in place as documentation of which files
+  matter, and so the final `build/agentic → main` PR gets author review
+  on the right paths. The builder keeps a short "ready for your merge"
+  list in session chat and ships PRs as it finishes them; the author
+  clears them when it suits his cadence.
 - **Found something off-plan?** Small and cheap: add it to
   `OPEN_LOOPS.md`. Bigger: raise it with the author before doing it (§6).
 - **Keep the author posted** in a line or two when they're watching:
@@ -120,7 +124,9 @@ never mixed into a model's `schema.yml`), and `terraform/tests/**`.
    exists, the PR says what was run by hand instead.
 7. **Review.** The reviewer subagent. For ingest and dbt, also the
    spec-reconstructor.
-8. **Merge.** Squash into `build/agentic`. Delete the branch.
+8. **Merge.** The author squash-merges into `build/agentic` and deletes
+   the branch (ADR 0004). The builder proposes the merge; it doesn't
+   click it.
 
 ### 3.2 Docs and decisions
 
@@ -226,3 +232,4 @@ twice. Either the rule is wrong, or it needs a check that enforces it.
 |---|---|
 | 2026-11-18 | Initial version (A13), proposed for the author's approval. Records the per-PR loop from the 2026-11-11 build-out plan in the repo. Revised after independent review: stubs commit and assertion-only red proof; explicit test paths; no mixed commits; test fixes re-proven red, with the commit-identity limit stated; required checks for drills; red-team attempts logged per failure mode; post-merge rules; approval batching; trackers. |
 | 2026-11-18 | Approved by the author. |
+| 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §1 role table — author merges every PR and runs every proposed command; builder may not execute pushes, merges or GCP commands. §2.2 approval batching rewritten (every PR, not only CODEOWNERS ones). §3.1 step 8 — author performs the squash. |
