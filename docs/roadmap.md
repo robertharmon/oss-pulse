@@ -130,7 +130,7 @@ identity) → kill switch live → anything that queries dev BigQuery.
 - [x] **B1–B6, B8, B9:** folder skeleton, `.gitignore`, Python and SQL
   toolchains, pre-commit (hooks pinned by SHA), CI jobs (actions pinned by
   SHA), PR template, CODEOWNERS.
-- [~] **B11 verifier tooling.** (Done: red proof, no-mixed-commits, failure-mode coverage, executable docs, workflow policy incl. `pull_request_target`, subagent definitions, lock hook (#38–#41, #43, #46). Left: contract ↔ `schema.yml` (M4) and access matrix ↔ Terraform (M5) diffs, retention and dev-dataset checks, and the required-check drills, which need author setup Part 1.) The checks:
+- [~] **B11 verifier tooling.** (Done: red proof, no-mixed-commits, failure-mode coverage, executable docs, workflow policy incl. `pull_request_target`, subagent definitions, lock hook (#38–#41, #43, #46). Left in M2: the required-check drills, newly unblocked by Part 1 (2026-11-20). Deferred to the milestones where the target files land: contract ↔ `schema.yml`, `full_refresh: false` scanner and `dbt build --empty` (M4); access matrix ↔ Terraform, retention / soft-delete / cleanup-policy scanner and dev-dataset-expiration scanner (M5).) The checks:
   - red proof against the stubs commit, assertion failures only;
   - no mixed test/non-test commits;
   - failure-mode coverage;
@@ -145,8 +145,8 @@ identity) → kill switch live → anything that queries dev BigQuery.
 
   **Done when, for each check:** a drill PR plants a bad input, the check
   goes red, **the check is a required status check** in the
-  `build/agentic` ruleset, and the bot's attempt to merge the drill PR is
-  refused.
+  `build/agentic` ruleset, and the drill PR can't be merged while that
+  check is red.
 - [ ] **Author: make each check required** in the `protect-build-agentic`
   ruleset as it lands, and add the `.claude/settings.json` deny rules
   from ADR 0002 §2 (agents never edit that file).
@@ -204,6 +204,11 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
   `full_refresh: false`, apply `actor_suppressions`, and label their jobs
   (cost model §10).
 - [ ] **Language lookup** (§4.2). An ADR first, then the build.
+- [ ] **B11 verifiers landing with their targets** (deferred from M2):
+  contract ↔ `schema.yml` structured diff; `full_refresh: false` scanner
+  on every incremental model's `schema.yml` (cost model §7); and the
+  `dbt build --empty` CI job. Each gets a planted-bad-input drill and
+  becomes a required status check in `protect-build-agentic`.
 - [ ] **Four marts.** Each matches its contract entry, checked by the
   spec-reconstructor's structured diff. Snapshot marts are partitioned on
   `as_of_date` and carry `repo_name`.
@@ -235,6 +240,11 @@ approvals.
   `terraform test` on every PR. `plan` and `apply` against prod need prod
   to exist, so **they first run at the cutover**, through `prod-plan` and
   `prod-apply`.
+- [ ] **B11 verifiers landing with their targets** (deferred from M2):
+  access matrix ↔ Terraform diff; retention / soft-delete / cleanup-policy
+  scanner (cost model §7); and a dev-dataset-expiration scanner
+  (ADR 0002 §1). Each gets a planted-bad-input drill and becomes a
+  required status check in `protect-build-agentic`.
 
 **Needs the author:** CODEOWNERS approvals (all of `terraform/**`).
 
@@ -359,3 +369,5 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-11-18 | M1 done (tag `m1-done`). M2: B1–B6, B8, B9, D1, D4 done. |
 | 2026-11-18 | M3: ingest ADR done (ADR 0003). M2: C9 kill-switch code done (deploy is the author's). |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): M2 "author setup Part 1" bullets simplified (no bot accounts; §1.1 branch rulesets completed); Part 2 drops the agent-machine `gcloud` login. |
+| 2026-12-01 | M2 B11 drill wording: "the bot's attempt to merge the drill PR is refused" → "the drill PR can't be merged while that check is red" (ADR 0004 cascade tail; the bot no longer exists). |
+| 2026-12-01 | M2 B11 scope: verifiers whose target files don't exist yet moved to the milestones where those files land. M4 gets contract ↔ `schema.yml`, `full_refresh: false` and `dbt build --empty`; M5 gets access matrix ↔ Terraform, retention/soft-delete/cleanup-policy and dev-dataset-expiration scanners. M2 B11 now covers only the required-check drills on checks already in CI. |
