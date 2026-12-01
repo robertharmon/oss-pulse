@@ -6,6 +6,13 @@
 
 ## 1. GCP account
 
+> **Amended 2026-12-01 by [ADR 0005](docs/adr/0005-personal-google-account.md).**
+> Google's per-phone-number signup limit blocked creating a dedicated
+> account, so in practice the author's existing Google account
+> (`RobertHarmon0@gmail.com`) is used. Project-level isolation (separate
+> dev/prod projects, kill switch, quotas, dataset expiration) is
+> unchanged.
+
 Dedicated Google account used only for this project (not personal Gmail).
 Separates billing, IAM, and audit trails from any real-identity account.
 
@@ -285,3 +292,4 @@ Anything in this list requires its own ADR before scope changes.
 | 2026-11-18 | §5: dashboard read-only key named as the one key-file exception (Streamlit secrets only, 90-day rotation), replacing "keys live in Secret Manager". | — |
 | 2026-11-18 | §10: deploy commands updated for Cloud Run jobs (ADR 0003). | [0003](docs/adr/0003-ingest-and-build-as-cloud-run-jobs.md) |
 | 2026-11-20 | §9: no bot accounts; commits are authored and pushed by Robert personally (supersedes the "bot pushes" arrangement from 2026-11-18). | [0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md) |
+| 2026-12-01 | §1: dedicated-account rule amended in practice — author's existing Google account is used after Google's phone-number signup limit blocked creating a new one. Project-level isolation preserved. | [0005](docs/adr/0005-personal-google-account.md) |
