@@ -88,8 +88,20 @@ and a workflow using an unpinned action fails to start.
    - Amount: $2/month.
    - Email alerts at 50% ($1) and 100% ($2).
    - Under "Manage notifications", connect topic `osp-budget-dev`.
+   - **If the UI shows an "Enforcement" toggle with "Alerts only" vs
+     "Spend cap enforcement" (added to the Console sometime in 2026):**
+     pick **Alerts only**. The hard cap is the billing kill switch
+     (§2.3), which covers every service; the built-in spend cap only
+     covers a limited subset (not BigQuery, GCS or Cloud Run) and would
+     introduce dual-cap behavior without closing a real gap.
 4. **IAM & Admin → Quotas**, filter "BigQuery API" → **Query usage per
    day** → 10 GB (10,240 MiB).
+   - **If the quota editor's unit dropdown only offers TiB** (Google
+     tightened the granule around 2026-12), type `0.01` into the value
+     field with the TiB unit. That gives 10.24 GiB/day — Google accepts
+     the decimal and auto-approves it. A per-user quota at 10 GiB using
+     "Query usage per user per day" is the fallback if decimals are
+     refused.
 5. **Test whether this project accepts the service-account key-expiry
    policy** (`docs/security.md` §3.1). In Cloud Shell:
    ```
@@ -99,6 +111,12 @@ and a workflow using an unpinned action fails to start.
    Then try setting it to `2160h` (IAM & Admin → Organization Policies →
    "Service account key expiry duration in hours"). Tell the agent
    whether it was accepted; it records the answer in the security doc.
+   - **Measured 2026-12-01 on a personal (no-organization) Google
+     account:** the Org Policy API is not enabled by default and
+     enabling it would do nothing, because org policies require an
+     attached organization that personal accounts don't have. Answer
+     `n` to gcloud's "enable and retry?" prompt. Finding recorded in
+     `docs/security.md` §3.1.
 
 ### 2.2 Build identity, bucket (Cloud Shell)
 `osp-builder-dev` is **not impersonated by any user**
@@ -158,6 +176,19 @@ on the `osp-budget-dev` topic.
    ```
    **Done when** the function's log shows `kill switch: simulated` with
    `cost_amount: 99.0`.
+   - **Known gap (Session 09, 2026-12-01):** `deploy.sh` doesn't grant
+     the trigger service account `roles/serviceusage.serviceUsageConsumer`,
+     which 2nd-gen Cloud Functions Eventarc triggers now require. First
+     `deploy ... simulate` fails with a `403 ... serviceusage.services.use`
+     error. Workaround until `deploy.sh` is updated (tracked in
+     `OPEN_LOOPS.md`):
+     ```bash
+     gcloud projects add-iam-policy-binding oss-pulse-dev-<yyyy> \
+       --member="serviceAccount:osp-killswitch-dev@oss-pulse-dev-<yyyy>.iam.gserviceaccount.com" \
+       --role=roles/serviceusage.serviceUsageConsumer \
+       --condition=None
+     # wait ~60s for IAM propagation, then re-run ./deploy.sh deploy ...
+     ```
 2. **Switch it live** (same command, `live` instead of `simulate`).
    Optionally drill again to watch billing unlink, then re-link billing in
    the Console (Billing → Account management). The function itself stops
@@ -232,3 +263,4 @@ where the agent reads the output but holds no prod credentials.
 | 2026-11-11 | Review fixes: branch rules moved to Part 1 (`main` requires approval, `build/agentic` protected now); classic token instead of fine-grained; clear Windows Credential Manager; agent SA gets `dataEditor` + `jobUser`; dev bucket with 7-day lifecycle; Pub/Sub topic created before the budget; `gcloud` impersonation configured. |
 | 2026-11-18 | §1.3 step 5: commit authorship (Q1 answered). §1.4 added: private vulnerability reporting, Dependabot alerts, secret scanning. |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §§1.2, 1.3 and 2.4 replaced by one-line "removed" markers (bot Google account, bot GitHub account, agent-machine `gcloud` login). §2.2 drops the `iam.serviceAccountTokenCreator` grant to `<bot-email>`. Front matter rewritten to say every command runs as the author. §1.1 marked done. Section numbers preserved so other docs' links don't break. |
+| 2026-12-01 | §2.1 notes added: new Console "Enforcement" toggle on budgets (pick "Alerts only"); quota UI now TiB-only by default (type `0.01` for 10.24 GiB); Org Policy unavailable on personal accounts. §2.3 notes the missing `serviceusage.serviceUsageConsumer` grant in `deploy.sh` with the by-hand workaround (tracked in `OPEN_LOOPS.md`). |

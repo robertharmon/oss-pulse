@@ -155,6 +155,16 @@ has (access matrix §6). Its rules:
   a project without an organization accepts the key-expiry policy
   (`constraints/iam.serviceAccountKeyExpiryHours` = 2160h). If it does,
   prod turns it on at cutover so an unrotated key dies on its own.
+  - **Measured 2026-12-01** (dev project, personal Google account, no
+    attached organization): **not available.** The Org Policy API isn't
+    enabled by default, and enabling it would do nothing — org policies
+    require an organization, which personal Google accounts don't
+    have ([ADR 0005](adr/0005-personal-google-account.md)). So the
+    dashboard key's rotation discipline rests entirely on the manual
+    90-day schedule above; there is no automatic expiry backstop. Flag
+    for re-measurement at prod cutover; if prod can't accept the
+    constraint either, the 90-day rotation becomes the only guard and
+    should probably move to a calendar reminder.
 
 ### 3.2 The GitHub token for the language lookup
 
@@ -282,3 +292,4 @@ new credential is added, or after any SEV1.
 | 2026-11-18 | Initial version (A12). Data classes, personal data posture, untrusted free text, credential inventory and rotation, dashboard-key policy (reconciles DECISIONS §5), language-lookup token decision (contract §8), audit logging, supply chain, reporting and disclosure. |
 | 2026-11-18 | Review fixes: bot web login and Streamlit's write-access trust model (§3.1); removal requests now use a suppression list (§2.2); dashboard's real read scope; Slack webhook moved to an environment secret; language token issued by the author, dev never uses it; rotation tracking (§3.4); known risk of sharing the author's machine (§4.1); supply-chain pins enforced; GitHub Actions logs are public. |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §3 credential inventory drops the bot Google login, bot GitHub password/2FA, and bot classic token rows. §3.1 Streamlit trust-model paragraph rewritten (no bot GitHub identity to reach the app). §3.2 language token: author is the only option. §3.4 drops the bot-token rotation and bot-Gmail forwarding. §4 GitHub audit row covers the author only. §5 updated: no GCP login on the agent machine; GitHub login still there, limited by `main`'s approval rule. |
+| 2026-12-01 | §3.1: `iam.serviceAccountKeyExpiryHours` org policy measured unavailable on dev (personal Google account, no attached organization — [ADR 0005](adr/0005-personal-google-account.md)). Dashboard key's 90-day manual rotation is the only expiry guard until re-measurement at prod cutover. |

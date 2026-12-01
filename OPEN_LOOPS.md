@@ -25,6 +25,17 @@ Status markers:
   `git config --global fetch.prune true` so merged-and-deleted remote
   branches get cleaned up on every `git fetch`, no `--prune` flag needed.
   (Global config change; not a repo-local setting.)
+- [ ] **Add `serviceusage.serviceUsageConsumer` grant to
+  `killswitch/deploy.sh`.** Session 09 (2026-12-01) hit a 2nd-gen Cloud
+  Function Eventarc trigger validation error on the first
+  `deploy dev simulate`: the trigger SA
+  (`osp-killswitch-<env>@...`) needs
+  `roles/serviceusage.serviceUsageConsumer` on the project for Eventarc
+  to validate the Pub/Sub trigger. Grant was applied by hand and the
+  retry succeeded; reproducibility requires the grant in the script
+  alongside the existing three (`billing.projectManager`, `browser`,
+  `billing.viewer`). Fix in `killswitch/deploy.sh` and update
+  `docs/access_matrix.md` §4 (kill-switch grants) to match.
 
 ## Things to double-check once CI exists (B6 landed 2026-11-18; author action)
 
