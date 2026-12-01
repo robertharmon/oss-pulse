@@ -1,6 +1,6 @@
 # Decision Log
 
-> **8 sessions**, most recent 2026-11-30. A session-indexed history of
+> **9 sessions**, most recent 2026-12-01. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -17,6 +17,7 @@
 | 06 | 2026-11-18 | [M1 Close, M2 Tooling and Verifiers, Kill Switch, ADR 0003](Session06_20261118_m1_close_m2_tooling_killswitch_adr0003.md) | Foundation & Governance / Infrastructure & Cloud / Data Ingestion / Orchestration & Observability |
 | 07 | 2026-11-20 | [Author Setup Walkthrough and ELI5 of the Gated Items](Session07_20261120_author_setup_walkthrough.md) | Foundation & Governance / Infrastructure & Cloud |
 | 08 | 2026-11-30 | [ADR 0004 Cascade, Lock-Hook Live Check, and Author Setup §1.4 Close](Session08_20261130_adr0004_cascade_part1_close.md) | Foundation & Governance / Infrastructure & Cloud |
+| 09 | 2026-12-01 | [Author Setup Part 2 and ADR 0005 (Personal Google Account)](Session09_20261201_part_2_dev_project_adr0005.md) | Foundation & Governance / Infrastructure & Cloud |
 
 ---
 
@@ -141,6 +142,27 @@ CLAUDE.md, ADRs, session docs.
   scoped to `main` + `build/agentic`. Part 1 of author setup is now
   complete; Quiz 07 was explicitly declined.
 
+- **S09** `closed` — Can Author Setup Part 2 land in one session, and how do we absorb drift the agent catches along the way?
+  Three PRs plus the end-to-end Part 2 walkthrough. PR #50 fixed two
+  pockets of ADR 0004 drift the agent caught during next-step
+  planning (M2 B11 drill wording still named the bot; four verifier
+  bullets targeted dbt/Terraform files that don't exist yet) — wording
+  fixed and the four bullets moved to M4 and M5 where their targets
+  land. PR #52 landed [ADR 0005](../docs/adr/0005-personal-google-account.md):
+  Google's per-phone-number signup limit blocked creating a dedicated
+  account mid-§2.1, so the author's existing Google account is used;
+  DECISIONS §1 amended with a pointer blockquote and change-log row;
+  every project-level safety mechanism (kill switch, quotas, dataset
+  expiration, ADR 0004 no-`gcloud`-on-agent posture) preserved. PR #53
+  cascaded four Session 09 findings into the operating docs: new
+  Console "Enforcement" toggle on budgets (pick Alerts only); quota
+  editor now TiB-only by default (type `0.01` TiB for 10.24 GiB);
+  `iam.serviceAccountKeyExpiryHours` org policy unavailable on personal
+  accounts (dashboard key's 90-day rotation is the only expiry guard
+  for now); and `killswitch/deploy.sh` is missing a
+  `serviceusage.serviceUsageConsumer` grant on the trigger SA (hand-applied,
+  open-looped for a code fix). No ELI5 topics came up; no Quiz 09.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -194,6 +216,28 @@ state.
   that would let any branch's workflow read `SLACK_WEBHOOK_URL`
   once it's added at C7).
 
+- **S09** `author setup Part 2 done, M3 unblocked` — Does the dev
+  cloud setup survive an end-to-end walkthrough, and what's bruising
+  in the live Console that the docs don't mention?
+  Executed Part 2 end-to-end: `oss-pulse-dev-2026` created with
+  billing linked, $2 budget wired to Pub/Sub topic `osp-budget-dev`,
+  BigQuery query quota at 10.24 GiB/day (`0.01` TiB — Google tightened
+  the quota editor to a TiB-only granule and accepts a decimal),
+  `osp-builder-dev` with `bigquery.dataEditor` + `bigquery.jobUser`,
+  `osp-raw-events-dev` bucket with a 7-day lifecycle and `storage.objectUser`
+  for the builder SA, kill switch deployed and drilled live
+  (`kill switch: disabled` at 18:55:14 UTC, billing unlinked and
+  re-linked), and `osp-ci-dev` with a WIF pool + provider trusted to
+  `repository_id == '1406578436'` and `event_name != 'pull_request_target'`.
+  WIF proven end-to-end via a throwaway PR #51 (`chore/wif-drill`) that
+  ran `bq query SELECT 1` and went green, then was closed without
+  merging. Four drift findings surfaced during execution — budget
+  Enforcement toggle, quota TiB granule, org-policy unavailability on
+  personal accounts, and `deploy.sh`'s missing
+  `serviceusage.serviceUsageConsumer` grant — were cascaded into
+  `OPEN_LOOPS.md`, `docs/author_setup.md` and `docs/security.md`
+  through PR #53.
+
 ## Subsystem: Data Ingestion
 
 Fetchers, raw landing, Parquet schema, retries, backfill.
@@ -234,42 +278,46 @@ Scheduling, retries, alerting, dashboards, consumer layer.
 
 ## Current Outlook
 
-**Where we are:** M1 is done (`m1-done`). M2 is mostly done where it
-doesn't need the cloud. **Author setup Part 1 is now closed** after
-**S08**: branch rulesets (§1.1, from S07) and repo-security settings +
-`ci-alerts` environment (§1.4). §§1.2, 1.3 are "removed" markers under
-ADR 0004 and need no author action.
+**Where we are:** M1 is done (`m1-done`). **Author Setup Part 2 is now
+closed** after **S09**: dev GCP project `oss-pulse-dev-2026` live with
+billing linked, $2 budget wired to Pub/Sub, 10.24 GiB/day BigQuery
+quota, `osp-builder-dev` and `osp-ci-dev` SAs, `osp-raw-events-dev`
+bucket, kill switch deployed and live-drilled, WIF-authenticated CI
+proven end-to-end. [ADR 0005](../docs/adr/0005-personal-google-account.md)
+records the decision to use the author's existing Google account after
+Google's phone-number signup limit blocked a dedicated one.
 - `main` is still at `baseline-pre-agentic`.
-- `build/agentic` is at `8a699c3` (the ADR 0004 cascade) and carries the
-  toolchain, 12 CI jobs, the B11 verifiers, the agent definitions, a
-  lock hook verified live, the kill-switch code, and ADR 0003 applied
-  across the docs.
-- No cloud resources exist yet.
+- `build/agentic` carries the three S09 PRs (#50 M2 B11 cascade tail,
+  #52 ADR 0005, #53 findings cascade) on top of the ADR 0004 cascade,
+  the toolchain, 12 CI jobs, the B11 verifiers, the agent definitions,
+  the lock hook, the kill-switch code, and ADR 0003 applied across the
+  docs.
+- **Dev cloud resources exist** in `oss-pulse-dev-2026` (see S09 and the
+  Infrastructure & Cloud subsystem entry for the full list). No prod
+  resources yet.
 
 **What's open:**
-- **Next session: author setup Part 2 in order:**
-  1. §2.1 — create `oss-pulse-dev-<yyyy>`, link billing, create Pub/Sub
-     topic `osp-budget-dev`, set the $2 budget with 50%/100% email alerts
-     and the Pub/Sub notification channel, set the BigQuery query quota
-     at 10 GB/day, test the `iam.serviceAccountKeyExpiryHours` org policy.
-  2. §2.2 — create `osp-builder-dev` (no `serviceAccountTokenCreator`
-     grant under ADR 0004), create `osp-raw-events-dev` bucket with UBLA
-     and a 7-day lifecycle, grant `storage.objectUser`.
-  3. §2.3 — deploy and drill the kill switch (`killswitch/deploy.sh`
-     simulate then live).
-  4. §2.5 — create `osp-ci-dev` SA, workload-identity pool + provider,
-     `workloadIdentityUser` grant; add `GCP_DEV_WIF_PROVIDER` and
-     `GCP_DEV_CI_SA` as GitHub repo variables.
-- **After Part 2:** make each verifier job a required status check in
-  `protect-build-agentic`, and add CI checks to the `protect-main`
-  ruleset (`OPEN_LOOPS.md`).
-- **B11 remaining:** the contract ↔ dbt diff (M4), the access matrix ↔
-  Terraform diff (M5), retention checks, and the required-check drills.
-- **Quiz 07** explicitly declined in S08; file remains but is not
-  scheduled.
+- **M3 ingest** is unblocked. `s1_gharchive_hour_to_gcs_parquet` and
+  `s2_gharchive_gcs_parquet_to_bq_raw`, test-first, with
+  `raw_ingest_audit` and Great Expectations in-ingest per ADR 0003 §1.
+- **Required status checks in `protect-build-agentic`:** the existing CI
+  verifiers (`red-proof`, `commit-paths`, `failure-mode-coverage`,
+  `doc-commands`, `workflow-policy`, plus the seven B6 jobs) each need a
+  drill PR and then to be wired as required status checks by the author.
+  Likely a focused session.
+- **`.claude/settings.json` deny rules** (ADR 0002 §2): agent drafts the
+  JSON, author pastes.
+- **`killswitch/deploy.sh` code fix:** add the
+  `serviceusage.serviceUsageConsumer` grant so a cutover-day deploy
+  doesn't repeat today's by-hand step (`OPEN_LOOPS.md`).
+- **B11 remaining:** contract ↔ dbt diff and `full_refresh: false` scanner
+  (M4); access matrix ↔ Terraform, retention/soft-delete/cleanup-policy
+  scanner and dev-dataset-expiration scanner (M5). Moved out of M2 in S09.
+- **`OPEN_LOOPS.md` CI status checks → `protect-main`:** author action.
+- **Quiz 07** still declined; no Quiz 09 (no ELI5 topics in S09).
 
-**What's next:** M3 ingest code (ADR 0003 shape), test-first. It waits on
-M2's checks being required in the rulesets.
+**What's next:** M3 ingest code (ADR 0003 shape), test-first. No further
+cloud setup is gating.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
