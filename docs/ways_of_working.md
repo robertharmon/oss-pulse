@@ -143,8 +143,8 @@ never mixed into a model's `schema.yml`), and `terraform/tests/**`.
 
 No test-first. Instead, a **planted-bad-input drill**: show the gate
 rejecting something it should reject (a staged secret, a lint error, an
-unpinned action), **and** show that the bot can't merge the drill PR
-while the check is red. A check that goes red but isn't required binds
+unpinned action), **and** show that the drill PR can't be merged while
+the check is red. A check that goes red but isn't required binds
 nothing.
 
 ## 4. Milestones
@@ -233,3 +233,4 @@ twice. Either the rule is wrong, or it needs a check that enforces it.
 | 2026-11-18 | Initial version (A13), proposed for the author's approval. Records the per-PR loop from the 2026-11-11 build-out plan in the repo. Revised after independent review: stubs commit and assertion-only red proof; explicit test paths; no mixed commits; test fixes re-proven red, with the commit-identity limit stated; required checks for drills; red-team attempts logged per failure mode; post-merge rules; approval batching; trackers. |
 | 2026-11-18 | Approved by the author. |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §1 role table — author merges every PR and runs every proposed command; builder may not execute pushes, merges or GCP commands. §2.2 approval batching rewritten (every PR, not only CODEOWNERS ones). §3.1 step 8 — author performs the squash. |
+| 2026-12-01 | §3.3: drill wording — "the bot can't merge the drill PR" → "the drill PR can't be merged" (ADR 0004 cascade tail; the bot no longer exists). |
