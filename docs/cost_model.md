@@ -83,6 +83,20 @@ nullable pyarrow schema is safe as long as the destination is `REQUIRED`;
 any NULL that slips through crashes the hour at the load job, not silently
 into the warehouse.
 
+**§9 item 2 — `dbt build --empty` billing (partial).** Run via
+`scripts/dev_spike_dbt_empty_billing.py` against the walking-skeleton
+`hello_world` model. Result: `bytes_billed = 0`, `bytes_processed = 0`.
+That's because `hello_world` is `select 1 as n` — a scalar-only model
+with no `FROM`, so BigQuery doesn't scan anything and has nothing to
+charge, with or without `--empty`. The 10 MB-per-query minimum question
+is therefore **not answered** by this measurement — it only applies when
+the non-`--empty` form would have scanned something. A representative
+measurement needs a model with `ref()` or `source()` against a
+non-trivial table, which waits for M3 ingest (and matches §9 items 1
+and 3, which also need real raw data). Useful side-finding: in a `dbt
+build --empty` run, any scalar-only model costs **0 bytes**, not the 10
+MB minimum.
+
 ## 3. Prices and free tiers
 
 All from Google's live pricing pages, fetched 2026-11-18, region
@@ -390,7 +404,9 @@ below; the follow-up PRs apply them to those docs.
   fail-safe bytes (`INFORMATION_SCHEMA.TABLE_STORAGE`), to choose the
   storage billing model.
 - What `dbt build --empty` bills per model (whether the 10 MB minimum
-  applies to zero-row queries).
+  applies to zero-row queries). **Partial 2026-12-03, see §2.1.**
+  Scalar-only models (e.g. `hello_world`) bill 0; the 10 MB-minimum
+  question needs a model with a real `FROM`, which waits for M3.
 - Bytes billed when staging reads `payload.action` from the `payload` JSON
   column: is the whole column billed? Read `total_bytes_billed` from the
   finished job, not a dry run; a dry run reports the whole column as an
@@ -432,3 +448,4 @@ if:
 | 2026-11-18 | §8 proposals approved by the author (option A cadence, retention, NOT NULL in schema, dashboard load-once + cache). |
 | 2026-11-18 | ADR 0003 applied: jobs free tier (§3); Scheduler timeout rule moot (§4.4); `stg_events` is a view and the backfill twin (§5.1); §5.3 rewritten. |
 | 2026-12-03 | §2.1 added: dev-spike results for §9 item 4. BigQuery loads Zstandard Parquet (confirmed) and rejects NULLs into a REQUIRED column (confirmed, `400 Required field n cannot be null`). §9 item 4 struck through as done. |
+| 2026-12-03 | §2.1 extended: dev-spike partial result for §9 item 2. `dbt build --empty` on the scalar-only `hello_world` billed 0 bytes. The 10 MB-minimum question for real-source models is deferred to M3 (needs ingest's raw tables). |
