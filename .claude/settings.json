@@ -1,5 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "permissions": {
+    "deny": [
+      "Bash(gcloud *)",
+      "Bash(bq *)",
+      "Bash(terraform *)",
+      "Bash(git push *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh pr close *)",
+      "PowerShell(gcloud *)",
+      "PowerShell(bq *)",
+      "PowerShell(terraform *)",
+      "PowerShell(git push *)",
+      "PowerShell(gh pr merge *)",
+      "PowerShell(gh pr close *)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
