@@ -43,3 +43,9 @@ M-04
 M-05
 M-06
 M-07
+
+# DRILL (M2 B11): planted bad input for the `failure-mode-coverage` check.
+# FM-99 is not a live contract ID, so the scanner must fail with
+# "FM-99: on the baseline but not a live contract ID". This PR is never
+# merged.
+FM-99
