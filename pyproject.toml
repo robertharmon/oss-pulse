@@ -70,6 +70,12 @@ files = ["ingest/src", "killswitch", "scripts", "tests"]
 module = ["functions_framework"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# Dev spike script runs with ephemeral deps (uv run --with ...); not part
+# of the project's committed deps, so strict-mypy skips it.
+module = ["scripts.dev_spike_parquet_load"]
+ignore_errors = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--import-mode=importlib", "-ra"]
