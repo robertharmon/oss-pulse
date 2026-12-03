@@ -130,7 +130,7 @@ identity) → kill switch live → anything that queries dev BigQuery.
 - [x] **B1–B6, B8, B9:** folder skeleton, `.gitignore`, Python and SQL
   toolchains, pre-commit (hooks pinned by SHA), CI jobs (actions pinned by
   SHA), PR template, CODEOWNERS.
-- [~] **B11 verifier tooling.** (Done: red proof, no-mixed-commits, failure-mode coverage, executable docs, workflow policy incl. `pull_request_target`, subagent definitions, lock hook (#38–#41, #43, #46). Left in M2: the required-check drills, newly unblocked by Part 1 (2026-11-20). Deferred to the milestones where the target files land: contract ↔ `schema.yml`, `full_refresh: false` scanner and `dbt build --empty` (M4); access matrix ↔ Terraform, retention / soft-delete / cleanup-policy scanner and dev-dataset-expiration scanner (M5).) The checks:
+- [~] **B11 verifier tooling.** (Done: red proof, no-mixed-commits, failure-mode coverage, executable docs, workflow policy incl. `pull_request_target`, subagent definitions, lock hook (#38–#41, #43, #46); **required-check drills for all five M2 verifiers done 2026-12-03**, planting a bad input, proving CI red and the merge button blocked for workflow-policy, failure-mode-coverage, doc-commands, commit-paths and red-proof. Deferred to the milestones where the target files land: contract ↔ `schema.yml`, `full_refresh: false` scanner and `dbt build --empty` (M4); access matrix ↔ Terraform, retention / soft-delete / cleanup-policy scanner and dev-dataset-expiration scanner (M5).) The checks:
   - red proof against the stubs commit, assertion failures only;
   - no mixed test/non-test commits;
   - failure-mode coverage;
@@ -147,9 +147,12 @@ identity) → kill switch live → anything that queries dev BigQuery.
   goes red, **the check is a required status check** in the
   `build/agentic` ruleset, and the drill PR can't be merged while that
   check is red.
-- [ ] **Author: make each check required** in the `protect-build-agentic`
+- [~] **Author: make each check required** in the `protect-build-agentic`
   ruleset as it lands, and add the `.claude/settings.json` deny rules
-  from ADR 0002 §2 (agents never edit that file).
+  from ADR 0002 §2 (agents never edit that file). (Done 2026-12-03 for
+  the five M2 verifiers: workflow-policy, failure-mode-coverage,
+  doc-commands, commit-paths, red-proof. The M4/M5 verifiers get the
+  same treatment when they land. The deny-rules bullet is still open.)
 - [ ] **Dev spike.** Done when the cost model §9 items that dev can
   measure are measured and written into the cost model:
   - physical vs logical storage, including time travel;
@@ -371,3 +374,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): M2 "author setup Part 1" bullets simplified (no bot accounts; §1.1 branch rulesets completed); Part 2 drops the agent-machine `gcloud` login. |
 | 2026-12-01 | M2 B11 drill wording: "the bot's attempt to merge the drill PR is refused" → "the drill PR can't be merged while that check is red" (ADR 0004 cascade tail; the bot no longer exists). |
 | 2026-12-01 | M2 B11 scope: verifiers whose target files don't exist yet moved to the milestones where those files land. M4 gets contract ↔ `schema.yml`, `full_refresh: false` and `dbt build --empty`; M5 gets access matrix ↔ Terraform, retention/soft-delete/cleanup-policy and dev-dataset-expiration scanners. M2 B11 now covers only the required-check drills on checks already in CI. |
+| 2026-12-03 | M2 B11 required-check drills done for all five M2 verifiers: workflow-policy, failure-mode-coverage, doc-commands, commit-paths and red-proof. Each drill PR planted a bad input, saw its CI job go red, had its check added to the `protect-build-agentic` ruleset as required, confirmed the merge button was blocked, then was closed unmerged. |
