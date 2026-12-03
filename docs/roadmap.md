@@ -152,7 +152,10 @@ identity) → kill switch live → anything that queries dev BigQuery.
   from ADR 0002 §2 (agents never edit that file). (Done 2026-12-03 for
   the five M2 verifiers: workflow-policy, failure-mode-coverage,
   doc-commands, commit-paths, red-proof. The M4/M5 verifiers get the
-  same treatment when they land. The deny-rules bullet is still open.)
+  same treatment when they land. **Deny rules added 2026-12-03** —
+  broadened to ADR 0004's full scope: `gcloud *`, `bq *`, `terraform *`,
+  `git push *`, `gh pr merge *`, `gh pr close *`, both Bash and
+  PowerShell variants.)
 - [ ] **Dev spike.** Done when the cost model §9 items that dev can
   measure are measured and written into the cost model:
   - physical vs logical storage, including time travel;
@@ -375,3 +378,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-01 | M2 B11 drill wording: "the bot's attempt to merge the drill PR is refused" → "the drill PR can't be merged while that check is red" (ADR 0004 cascade tail; the bot no longer exists). |
 | 2026-12-01 | M2 B11 scope: verifiers whose target files don't exist yet moved to the milestones where those files land. M4 gets contract ↔ `schema.yml`, `full_refresh: false` and `dbt build --empty`; M5 gets access matrix ↔ Terraform, retention/soft-delete/cleanup-policy and dev-dataset-expiration scanners. M2 B11 now covers only the required-check drills on checks already in CI. |
 | 2026-12-03 | M2 B11 required-check drills done for all five M2 verifiers: workflow-policy, failure-mode-coverage, doc-commands, commit-paths and red-proof. Each drill PR planted a bad input, saw its CI job go red, had its check added to the `protect-build-agentic` ruleset as required, confirmed the merge button was blocked, then was closed unmerged. |
+| 2026-12-03 | `.claude/settings.json` deny rules added (M2 B11 tail). Broadened from ADR 0002 §2's original list (`gcloud billing`/`iam`/`projects`) to ADR 0004's full agent-hard-limit scope: all `gcloud`, `bq`, `terraform`, `git push`, `gh pr merge`, `gh pr close`, both Bash and PowerShell variants. Defense-in-depth on top of ADR 0004's no-GCP-credential-on-agent-machine posture. |
