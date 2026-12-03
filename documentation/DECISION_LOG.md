@@ -1,6 +1,6 @@
 # Decision Log
 
-> **9 sessions**, most recent 2026-12-01. A session-indexed history of
+> **10 sessions**, most recent 2026-12-03. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -18,6 +18,7 @@
 | 07 | 2026-11-20 | [Author Setup Walkthrough and ELI5 of the Gated Items](Session07_20261120_author_setup_walkthrough.md) | Foundation & Governance / Infrastructure & Cloud |
 | 08 | 2026-11-30 | [ADR 0004 Cascade, Lock-Hook Live Check, and Author Setup §1.4 Close](Session08_20261130_adr0004_cascade_part1_close.md) | Foundation & Governance / Infrastructure & Cloud |
 | 09 | 2026-12-01 | [Author Setup Part 2 and ADR 0005 (Personal Google Account)](Session09_20261201_part_2_dev_project_adr0005.md) | Foundation & Governance / Infrastructure & Cloud |
+| 10 | 2026-12-03 | [M2 Close-Out: B11 Drills, D2 dbt Hello World, Dev Spike, Deny Rules](Session10_20261203_m2_closeout_drills_d2_devspike.md) | Foundation & Governance / Infrastructure & Cloud / Analytics & Modeling |
 
 ---
 
@@ -163,6 +164,24 @@ CLAUDE.md, ADRs, session docs.
   `serviceusage.serviceUsageConsumer` grant on the trigger SA (hand-applied,
   open-looped for a code fix). No ELI5 topics came up; no Quiz 09.
 
+- **S10** `M2 effectively closed` — Which gates on the M2 punch list bind now, and what's left before M3?
+  Twelve PRs. Five B11 required-check drills (#55–#59, closed unmerged)
+  proved `workflow-policy`, `failure-mode-coverage`, `doc-commands`,
+  `commit-paths` and `red-proof` detect their planted bad inputs, after
+  which the author added each as a required status check on
+  `protect-build-agentic` and confirmed the drill PR's merge button
+  blocked. PR #60 ticked those in `roadmap.md` and `FOUNDATION_BACKLOG.md`.
+  PR #66 broadened `.claude/settings.json` deny rules from ADR 0002 §2's
+  narrow set (gcloud billing/iam/projects) to ADR 0004's full agent-hard-
+  limit scope (all `gcloud`, `bq`, `terraform`, `git push`, `gh pr merge`,
+  `gh pr close`, both shells) — defense in depth on top of the no-GCP-
+  credential-on-agent posture. Two lock-hook observations surfaced in
+  the drill work: the builder correctly can't write test paths, so the
+  test-writer subagent wrote the test-side files for drills #58 and #59;
+  and `check_red_proof.py` filters to files whose basename starts with
+  `test`, a subtle convention that caught drill #59 on first try. No
+  ELI5 topics came up; no Quiz 10.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -238,6 +257,30 @@ state.
   `OPEN_LOOPS.md`, `docs/author_setup.md` and `docs/security.md`
   through PR #53.
 
+- **S10** `D2 live, dev spike partial` — Does the dev cloud now
+  actually run user code end-to-end, and what does `dbt build --empty`
+  really cost?
+  D2 landed in PR #61: `dbt_project.yml` + env-driven `profiles.yml`
+  (`oauth` method, so WIF populates ADC in CI; zero key material),
+  `dbt-core` + `dbt-bigquery` added to the dev dep group, and a
+  `dbt-build-dev` CI job that authenticates via WIF using Session 09's
+  `GCP_DEV_WIF_PROVIDER` + `GCP_DEV_CI_SA` repo variables. First push
+  green on the first try. dbt auto-created `osp_analytics_dev` and
+  built `hello_world` (`select 1 as n`) as a table. Dev spike picked
+  up two of the §9 items: item 4 (PRs #62–#63) confirmed BQ loads
+  Zstandard Parquet and rejects NULLs into a `REQUIRED` destination
+  column (`400 Required field n cannot be null`), proving §8.3's
+  design-level finding that the destination schema's `REQUIRED` mode
+  is what gates the load, not pyarrow nullability. Item 2 (PRs #64–#65)
+  measured `dbt build --empty` on `hello_world` at `bytes_billed = 0`,
+  but only because `hello_world` is scalar-only (no `FROM`, nothing to
+  scan); the 10 MB-floor question for a representative model with
+  `ref()` or `source()` waits for M3. Useful side finding recorded:
+  scalar-only models cost 0, not the 10 MB floor, so a pre-merge
+  `dbt build --empty` CI job (part of B11's M4-deferred set) will be
+  proportionally cheaper than naive estimates. Items 1, 3, 5 roll into
+  M3 (need real raw data); item 6 at M7.
+
 ## Subsystem: Data Ingestion
 
 Fetchers, raw landing, Parquet schema, retries, backfill.
@@ -264,6 +307,22 @@ decisions.
   (availability vs content), seven balancing counts and seven
   metamorphic relations, each with a stable ID for the coverage check.
 
+- **S10** `walking skeleton live` — Does dbt actually speak to dev
+  BigQuery end-to-end, and what is the floor cost of a `--empty` build?
+  PR #61 landed `dbt_project.yml`, an env-driven `profiles.yml` using
+  the `oauth` method (dbt-bigquery reads ADC that WIF populates — no
+  key material), `dbt-core>=1.9` + `dbt-bigquery>=1.9` in the dev dep
+  group, and a `dbt-build-dev` CI job. First push green; dbt
+  auto-created `osp_analytics_dev` and built `hello_world` as a table.
+  The deprecation warning on dbt 1.9 is tracked implicitly by the
+  version pin — revisit at M4. Dev-spike item 2 measured
+  `bytes_billed = 0` on `hello_world`, but that's a scalar-only edge
+  case; the 10 MB-floor question for real-source models waits for M3.
+  Useful finding: scalar-only models cost 0, not the 10 MB floor —
+  lowers the per-model floor of the planned pre-merge
+  `dbt build --empty` CI job (M4) proportionally to how many of the
+  project's models stay scalar-only.
+
 ## Subsystem: Orchestration & Observability
 
 Scheduling, retries, alerting, dashboards, consumer layer.
@@ -278,43 +337,47 @@ Scheduling, retries, alerting, dashboards, consumer layer.
 
 ## Current Outlook
 
-**Where we are:** M1 is done (`m1-done`). **Author Setup Part 2 is now
-closed** after **S09**: dev GCP project `oss-pulse-dev-2026` live with
-billing linked, $2 budget wired to Pub/Sub, 10.24 GiB/day BigQuery
-quota, `osp-builder-dev` and `osp-ci-dev` SAs, `osp-raw-events-dev`
-bucket, kill switch deployed and live-drilled, WIF-authenticated CI
-proven end-to-end. [ADR 0005](../docs/adr/0005-personal-google-account.md)
-records the decision to use the author's existing Google account after
-Google's phone-number signup limit blocked a dedicated one.
+**Where we are:** M1 is done (`m1-done`). **M2 is effectively closed**
+after **S10**: all five M2 B11 verifiers are now required status checks
+on `protect-build-agentic`; D2's dbt walking skeleton builds green
+against dev BigQuery via WIF; the tractable half of the cost-model §9
+dev spike is measured; and the ADR 0002 §2 deny rules are in place,
+broadened to ADR 0004's full agent-hard-limit scope. The remaining M2-
+labeled items are correctly deferred: B11 verifiers whose target files
+don't exist yet (M4/M5), dev-spike measurements that need real raw data
+(roll into M3), and Cloud Run image sizes (M7). Dev GCP project
+`oss-pulse-dev-2026` from S09 is unchanged (same billing cap, same
+quota, same kill switch, same WIF).
 - `main` is still at `baseline-pre-agentic`.
-- `build/agentic` carries the three S09 PRs (#50 M2 B11 cascade tail,
-  #52 ADR 0005, #53 findings cascade) on top of the ADR 0004 cascade,
-  the toolchain, 12 CI jobs, the B11 verifiers, the agent definitions,
-  the lock hook, the kill-switch code, and ADR 0003 applied across the
-  docs.
-- **Dev cloud resources exist** in `oss-pulse-dev-2026` (see S09 and the
-  Infrastructure & Cloud subsystem entry for the full list). No prod
-  resources yet.
+- `build/agentic` carries the twelve S10 PRs (#55–#66) on top of the
+  S09 PRs, the ADR 0004 cascade, the toolchain, 13 CI jobs (the new
+  `dbt-build-dev` plus the twelve pre-S10), the B11 verifiers (now with
+  five made required), the agent definitions, the lock hook, the
+  kill-switch code, and ADR 0003 applied across the docs.
+- **Dev cloud resources exist** in `oss-pulse-dev-2026`: all S09
+  resources plus the `osp_analytics_dev` dataset (dbt auto-created in
+  S10's D2 first run) and the `hello_world` table (`select 1 as n`),
+  rebuilt on every `dbt-build-dev` run. No prod resources yet.
 
 **What's open:**
-- **M3 ingest** is unblocked. `s1_gharchive_hour_to_gcs_parquet` and
+- **M3 ingest** is unblocked and now the active work.
+  `s1_gharchive_hour_to_gcs_parquet` and
   `s2_gharchive_gcs_parquet_to_bq_raw`, test-first, with
   `raw_ingest_audit` and Great Expectations in-ingest per ADR 0003 §1.
-- **Required status checks in `protect-build-agentic`:** the existing CI
-  verifiers (`red-proof`, `commit-paths`, `failure-mode-coverage`,
-  `doc-commands`, `workflow-policy`, plus the seven B6 jobs) each need a
-  drill PR and then to be wired as required status checks by the author.
-  Likely a focused session.
-- **`.claude/settings.json` deny rules** (ADR 0002 §2): agent drafts the
-  JSON, author pastes.
 - **`killswitch/deploy.sh` code fix:** add the
   `serviceusage.serviceUsageConsumer` grant so a cutover-day deploy
-  doesn't repeat today's by-hand step (`OPEN_LOOPS.md`).
-- **B11 remaining:** contract ↔ dbt diff and `full_refresh: false` scanner
-  (M4); access matrix ↔ Terraform, retention/soft-delete/cleanup-policy
-  scanner and dev-dataset-expiration scanner (M5). Moved out of M2 in S09.
+  doesn't repeat Session 09's by-hand step (`OPEN_LOOPS.md`).
+- **B11 remaining:** contract ↔ dbt diff, `full_refresh: false` scanner,
+  and the real `dbt build --empty` required check (M4); access matrix ↔
+  Terraform, retention/soft-delete/cleanup-policy scanner and
+  dev-dataset-expiration scanner (M5). Each lands with a drill PR and
+  then becomes a required status check, same pattern as S10.
+- **Dev-spike remainder:** item 1 (storage incl. time travel), item 3
+  (JSON-column reads), item 5 (`insert_overwrite` incremental) and the
+  representative part of item 2 (real-FROM `dbt build --empty` billing)
+  all need M3's real raw data; item 6 (buildpack image sizes) at M7.
 - **`OPEN_LOOPS.md` CI status checks → `protect-main`:** author action.
-- **Quiz 07** still declined; no Quiz 09 (no ELI5 topics in S09).
+- **Quiz 07** still declined; no Quiz 09 or 10 (no ELI5 topics).
 
 **What's next:** M3 ingest code (ADR 0003 shape), test-first. No further
 cloud setup is gating.
