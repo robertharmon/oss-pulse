@@ -66,6 +66,23 @@ The `payload` share is the main lever: **storage cost is basically "how
 long we keep raw payloads."** `fct_events` keeps only flags extracted from
 the payload, so it stays small.
 
+### 2.1 Dev-spike measurements (2026-12-03)
+
+Run against `oss-pulse-dev-2026` from Cloud Shell via
+`scripts/dev_spike_parquet_load.py` (§9 item 4). Confirms two
+preconditions ingest's §8.3 schema depends on.
+
+| Precondition | Result |
+|---|---|
+| BigQuery loads Zstandard-compressed Parquet | **Yes.** 3-row test file (497 B) loaded into `osp_analytics_dev` via a load job. `job.output_rows` = 3. |
+| BigQuery rejects nulls into a `REQUIRED` column | **Yes.** A Parquet file with `nullable=True` pyarrow field and one NULL row was rejected with `400 Required field n cannot be null`. The destination schema's `REQUIRED` mode is what enforces it — the pyarrow field nullability alone doesn't gate the load. |
+
+Together: §8.3's "write Parquet, load into a BQ schema with `REQUIRED`
+columns per data contract §4.1" is a sufficient integrity contract. A
+nullable pyarrow schema is safe as long as the destination is `REQUIRED`;
+any NULL that slips through crashes the hour at the load job, not silently
+into the warehouse.
+
 ## 3. Prices and free tiers
 
 All from Google's live pricing pages, fetched 2026-11-18, region
@@ -378,9 +395,9 @@ below; the follow-up PRs apply them to those docs.
   column: is the whole column billed? Read `total_bytes_billed` from the
   finished job, not a dry run; a dry run reports the whole column as an
   upper bound.
-- That BigQuery loads Zstandard-compressed Parquet, and rejects a nullable
+- ~~That BigQuery loads Zstandard-compressed Parquet, and rejects a nullable
   pyarrow field against a `REQUIRED` column (so §8.3's ingest schema is
-  tested).
+  tested).~~ **Done 2026-12-03, see §2.1.** Both preconditions confirmed.
 - Ingest runtime and memory for one hour on Cloud Run, and the dbt build
   time (sets the §4.4 timeouts).
 - Buildpack image sizes for ingest and dbt.
@@ -414,3 +431,4 @@ if:
 | 2026-11-18 | Initial version (A11). Measured volumes, verified prices, query and storage model, four proposals (§8). Revised after independent review: incremental-write and dimension costs, snapshot-mart growth, GCS soft delete, backfill expiration, full-refresh guard, 28h freshness, per-user quota 6 GiB. |
 | 2026-11-18 | §8 proposals approved by the author (option A cadence, retention, NOT NULL in schema, dashboard load-once + cache). |
 | 2026-11-18 | ADR 0003 applied: jobs free tier (§3); Scheduler timeout rule moot (§4.4); `stg_events` is a view and the backfill twin (§5.1); §5.3 rewritten. |
+| 2026-12-03 | §2.1 added: dev-spike results for §9 item 4. BigQuery loads Zstandard Parquet (confirmed) and rejects NULLs into a REQUIRED column (confirmed, `400 Required field n cannot be null`). §9 item 4 struck through as done. |
