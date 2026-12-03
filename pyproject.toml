@@ -30,6 +30,11 @@ dev = [
     "pytest-cov>=6.0",
     "sqlfluff>=3.2",
     "pre-commit>=4.0",
+    # dbt runner (roadmap M4). Lives in dev for now: dbt is a CLI tool, not a
+    # deployable Python package. Will be factored into its own workspace
+    # member when the Cloud Run dbt image is built (roadmap M7).
+    "dbt-core>=1.9,<1.10",
+    "dbt-bigquery>=1.9,<1.10",
 ]
 
 [tool.ruff]

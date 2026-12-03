@@ -1,0 +1,28 @@
+# oss-pulse dbt project (roadmap M4; walking-skeleton model lands in D2).
+#
+# `profile:` names an entry in dbt/profiles.yml, which is env-driven so the
+# same config works locally and in CI. Env vars: DBT_PROJECT (GCP project),
+# DBT_DATASET (target dataset).
+name: oss_pulse
+version: "0.0.0"
+profile: oss_pulse
+config-version: 2
+
+model-paths: ["models"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+snapshot-paths: ["snapshots"]
+analysis-paths: ["analyses"]
+macro-paths: ["macros"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+  - "logs"
+
+models:
+  oss_pulse:
+    # Walking-skeleton model; replaced by real staging/core/mart configs in M4.
+    hello:
+      +materialized: table
