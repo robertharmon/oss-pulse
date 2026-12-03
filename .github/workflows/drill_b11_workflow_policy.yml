@@ -1,0 +1,14 @@
+# DRILL (M2 B11): planted bad input for the `workflow-policy` CI job.
+# Uses `pull_request_target`, which scripts/check_workflow_policy.py bans.
+# This PR is never merged; it exists only to prove the check goes red and
+# then prove that making it a required status check blocks the merge.
+name: drill-b11-workflow-policy
+on:
+  pull_request_target:
+permissions:
+  contents: read
+jobs:
+  noop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
