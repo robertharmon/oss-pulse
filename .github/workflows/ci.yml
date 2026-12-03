@@ -163,3 +163,29 @@ jobs:
           uv run --frozen python -m scripts.check_red_proof
           ${{ github.event.pull_request.base.sha }}
           ${{ github.event.pull_request.head.sha }}
+
+  # --- dbt (backlog D2). Walking-skeleton build against dev BigQuery.
+  # Authenticates via Workload Identity Federation (author_setup.md §2.5);
+  # no key files. The WIF attribute condition restricts to this repo and
+  # rejects `pull_request_target`, so a fork can't acquire a token.
+
+  dbt-build-dev:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # for WIF OIDC token exchange
+    env:
+      DBT_PROJECT: oss-pulse-dev-2026
+      DBT_DATASET: osp_analytics_dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_CI_SA }}
+      - run: uv sync --locked
+      - name: dbt build (dev)
+        run: uv run dbt build --project-dir dbt --profiles-dir dbt --target dev

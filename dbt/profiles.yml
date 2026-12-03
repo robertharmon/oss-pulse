@@ -1,0 +1,25 @@
+# dbt connection profile. Committed to the repo (DECISIONS §5 "zero secrets"
+# is satisfied: this file holds no secrets, only env-var references). Values
+# come from the environment so the same config works locally and in CI.
+#
+# Required env vars:
+#   DBT_PROJECT   GCP project id (e.g. oss-pulse-dev-2026)
+#   DBT_DATASET   target dataset  (e.g. osp_analytics_dev)
+#
+# Auth is `oauth` — dbt-bigquery reads Application Default Credentials, which
+# Workload Identity Federation populates in CI (author_setup.md §2.5) and
+# `gcloud auth application-default login` populates locally. No key files
+# anywhere (DECISIONS §5).
+oss_pulse:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('DBT_PROJECT') }}"
+      dataset: "{{ env_var('DBT_DATASET') }}"
+      location: us-central1
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 300
+      job_retries: 1
