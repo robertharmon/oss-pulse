@@ -1262,11 +1262,15 @@ name = "osp-ingest"
 version = "0.0.0"
 source = { editable = "ingest" }
 dependencies = [
+    { name = "google-cloud-storage" },
     { name = "pyarrow" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pyarrow", specifier = ">=18.0,<19.0" }]
+requires-dist = [
+    { name = "google-cloud-storage", specifier = ">=2.18,<4.0" },
+    { name = "pyarrow", specifier = ">=18.0,<19.0" },
+]
 
 [[package]]
 name = "osp-killswitch"

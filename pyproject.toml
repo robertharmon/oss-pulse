@@ -71,6 +71,17 @@ module = ["functions_framework"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# google-cloud-storage is a namespace-package submodule and partially
+# typed; mypy reports different combinations of [import-untyped] and
+# [attr-defined] on it across cache states and import forms, so an
+# inline # type: ignore can't catch every state stably. Ignoring the
+# missing stubs for the whole google.* tree is the stable fix. Pairs
+# with `import google.cloud.storage as storage` in the ingest module
+# (which keeps mypy happy under a fresh cache).
+module = ["google", "google.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # Dev spike script runs with ephemeral deps (uv run --with ...); not part
 # of the project's committed deps, so strict-mypy skips it.
 module = ["scripts.dev_spike_parquet_load"]

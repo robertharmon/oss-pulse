@@ -17,6 +17,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
+import google.cloud.storage as storage
+
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
 import pyarrow as pa  # type: ignore[import-untyped]
@@ -263,3 +265,32 @@ def fetch_hour(
     raise TransientFetchError(
         f"GH Archive failing after {max_retries} attempts for {hour}"
     ) from last_err
+
+
+_PARQUET_CONTENT_TYPE = "application/vnd.apache.parquet"
+
+
+def upload_parquet(
+    client: storage.Client,
+    bucket_name: str,
+    blob_path: str,
+    data: bytes,
+) -> str:
+    """Upload ``data`` to ``gs://{bucket_name}/{blob_path}`` and return its URI.
+
+    The caller owns ``client``'s lifetime via ``with`` (DECISIONS §7); this
+    function neither constructs nor closes it. Content-Type is set to
+    ``application/vnd.apache.parquet`` so GCS object listings identify the
+    blob honestly.
+
+    Spec: docs/architecture.md §2 (GCS layout) and docs/access_matrix.md
+    §4 (ingest's ``storage.objectUser`` grant on ``osp-raw-events-<env>``
+    allows this create/overwrite).
+
+    Fails fast on any GCS error (DECISIONS §6): the client's exceptions
+    propagate as-is. The orchestrator decides whether a given failure is
+    retryable.
+    """
+    blob = client.bucket(bucket_name).blob(blob_path)
+    blob.upload_from_string(data, content_type=_PARQUET_CONTENT_TYPE)
+    return f"gs://{bucket_name}/{blob_path}"

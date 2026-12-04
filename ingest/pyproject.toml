@@ -7,6 +7,9 @@ dependencies = [
     # Parquet writer and the schema that pins REQUIRED columns to match
     # data_contract.md §4.1. Used by s1 and the dev-spike measurements.
     "pyarrow>=18.0,<19.0",
+    # GCS client for s1's upload step. Caller owns the storage.Client
+    # lifetime via `with` (DECISIONS §7).
+    "google-cloud-storage>=2.18,<4.0",
 ]
 
 [build-system]
