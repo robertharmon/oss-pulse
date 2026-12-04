@@ -17,6 +17,7 @@ from typing import Any
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
 import pyarrow as pa  # type: ignore[import-untyped]
+import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 _PROJECT_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{2})")
 
@@ -138,3 +139,33 @@ def events_to_arrow_table(
             }
         )
     return pa.Table.from_pylist(rows, schema=RAW_SCHEMA)
+
+
+def gcs_blob_path_for_hour(hour: str) -> str:
+    """Return the GCS blob path for one GH Archive hour's Parquet file.
+
+    ``"2026-10-05-14"`` becomes
+    ``"gharchive/year=2026/month=10/day=05/hour=14.parquet"`` — Hive-style
+    partition key/value pairs, zero-padded (architecture.md §2 diagram
+    and the module header's ``Writes:`` line). Same ``YYYY-MM-DD-HH``
+    hour grammar as ``gharchive_hour_url``.
+    """
+    match = _PROJECT_HOUR.fullmatch(hour)
+    if match is None or int(match.group(2)) > 23:
+        raise ValueError(f"not a YYYY-MM-DD-HH hour: {hour!r}")
+    yyyy, mm, dd = match.group(1).split("-")
+    hh = match.group(2)
+    return f"gharchive/year={yyyy}/month={mm}/day={dd}/hour={hh}.parquet"
+
+
+def table_to_parquet_bytes(table: pa.Table) -> bytes:
+    """Serialize ``table`` to Zstandard-compressed Parquet as bytes.
+
+    Zstandard per the roadmap M3 bullet ("Parquet is Zstandard"). Returns
+    bytes rather than writing to a path so the GCS upload step (next PR)
+    can pass them straight to a blob and tests can round-trip without
+    touching disk.
+    """
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, compression="zstd")
+    return sink.getvalue().to_pybytes()  # type: ignore[no-any-return]
