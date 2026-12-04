@@ -1,6 +1,6 @@
 import pytest
 
-from osp_ingest.hello import gharchive_hour_url
+from osp_ingest.s1_gharchive_hour_to_gcs_parquet import gharchive_hour_url
 
 
 @pytest.mark.parametrize(
