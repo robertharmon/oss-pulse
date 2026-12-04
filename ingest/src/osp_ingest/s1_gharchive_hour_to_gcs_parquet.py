@@ -12,8 +12,9 @@ import gzip
 import json
 import re
 import time
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
@@ -399,3 +400,65 @@ def validate_batch(
         raise BatchQualityError(
             f"batch row count {len(df)} out of range 1..{_MAX_BATCH_ROWS}"
         )
+
+
+Trigger = Literal["schedule", "replay", "backfill"]
+Outcome = Literal["success", "missing", "failed"]
+
+
+@dataclass(frozen=True)
+class IngestResult:
+    """One attempt's outcome. Shape matches ``raw_ingest_audit`` columns
+    (data_contract.md §4.5), minus ``http_status``, ``bq_load_job_id`` and
+    ``attempt_number`` which the BQ audit-row writer and the hour-loop
+    retry layer own (both land in later PRs).
+    """
+
+    hour: str
+    expected_hour: datetime
+    ingest_run_id: str
+    trigger: Trigger
+    started_at: datetime
+    finished_at: datetime
+    outcome: Outcome
+    failure_mode: str | None
+    bytes_downloaded: int | None
+    lines_read: int | None
+    parquet_rows: int | None
+    gcs_uri: str | None
+    error_message: str | None
+
+
+def ingest_hour(
+    hour: str,
+    *,
+    gcs_client: storage.Client,
+    bucket_name: str,
+    trigger: Trigger = "schedule",
+) -> IngestResult:
+    """Run one hour's ingest attempt end-to-end.
+
+    Chains ``fetch_hour`` → ``parse_ndjson_gz`` → ``validate_batch`` →
+    ``events_to_arrow_table`` → ``table_to_parquet_bytes`` →
+    ``upload_parquet``. Generates ``ingest_run_id`` (UUID4) and the
+    ``started_at`` / ``finished_at`` UTC timestamps itself; the caller
+    owns the ``storage.Client`` lifetime via ``with`` (DECISIONS §7).
+
+    Spec: docs/data_contract.md §3.3 (failure modes) and §4.5
+    (``raw_ingest_audit`` columns); docs/architecture.md §4.2 (trace
+    through ingest).
+
+    Catches every ``IngestError`` subclass and maps it to the right
+    ``failure_mode`` ID on the returned ``IngestResult`` — the audit-row
+    writer (next PR) persists the result verbatim, so the mapping lives
+    here, not there. Unexpected exceptions (programmer errors, OOM,
+    SIGTERM) propagate; contract §3.3 maps those to FM-18 at the Cloud
+    Run crash-log layer.
+
+    Returns:
+        ``IngestResult`` with ``outcome="success"`` and every metric
+        populated when the hour lands, ``outcome="missing"`` on FM-01
+        (404), or ``outcome="failed"`` with the right ``failure_mode``
+        ID on any other ``IngestError``.
+    """
+    raise NotImplementedError
