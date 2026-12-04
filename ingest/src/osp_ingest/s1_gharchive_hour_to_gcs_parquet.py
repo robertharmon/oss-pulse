@@ -17,6 +17,7 @@ from typing import Any
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
 import pyarrow as pa  # type: ignore[import-untyped]
+import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 _PROJECT_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{2})")
 
@@ -149,7 +150,12 @@ def gcs_blob_path_for_hour(hour: str) -> str:
     and the module header's ``Writes:`` line). Same ``YYYY-MM-DD-HH``
     hour grammar as ``gharchive_hour_url``.
     """
-    raise NotImplementedError
+    match = _PROJECT_HOUR.fullmatch(hour)
+    if match is None or int(match.group(2)) > 23:
+        raise ValueError(f"not a YYYY-MM-DD-HH hour: {hour!r}")
+    yyyy, mm, dd = match.group(1).split("-")
+    hh = match.group(2)
+    return f"gharchive/year={yyyy}/month={mm}/day={dd}/hour={hh}.parquet"
 
 
 def table_to_parquet_bytes(table: pa.Table) -> bytes:
@@ -160,4 +166,6 @@ def table_to_parquet_bytes(table: pa.Table) -> bytes:
     can pass them straight to a blob and tests can round-trip without
     touching disk.
     """
-    raise NotImplementedError
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, compression="zstd")
+    return sink.getvalue().to_pybytes()  # type: ignore[no-any-return]
