@@ -60,6 +60,11 @@ def test_raw_schema_field_names_in_contract_order() -> None:
 def test_raw_schema_field_type_and_nullability(
     name: str, arrow_type: pa.DataType, nullable: bool
 ) -> None:
+    # Assert presence first so an empty/partial RAW_SCHEMA fails on an
+    # AssertionError rather than pyarrow's KeyError from .field(name).
+    assert name in RAW_SCHEMA.names, (
+        f"RAW_SCHEMA is missing contract section 4.1 column {name!r}"
+    )
     field = RAW_SCHEMA.field(name)
     assert field.type == arrow_type
     assert field.nullable is nullable
