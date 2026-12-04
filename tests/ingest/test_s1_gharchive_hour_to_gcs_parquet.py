@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import gzip
 import json
+from datetime import UTC, datetime
+from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
 import pytest
 
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     RAW_SCHEMA,
+    events_to_arrow_table,
     parse_ndjson_gz,
 )
 
@@ -130,3 +133,163 @@ def test_parse_ndjson_gz_rejects_non_gzip_input() -> None:
     # stub's NotImplementedError propagates as a test failure (not a pass).
     with pytest.raises(gzip.BadGzipFile):
         parse_ndjson_gz(b"not gzipped at all")
+
+
+# -----------------------------------------------------------------------------
+# events_to_arrow_table — data_contract.md §4.1 (schema) + §3.1 (UTC `Z` ts)
+# -----------------------------------------------------------------------------
+
+_INGEST_RUN_ID = "11111111-1111-1111-1111-111111111111"
+_INGESTED_AT = datetime(2026, 10, 5, 15, 7, 30, tzinfo=UTC)
+
+# WatchEvent — has `org`. IssuesEvent — no `org`. Both carry every required
+# GH Archive field named in the function's docstring.
+_WATCH_PAYLOAD = {"action": "started"}
+_ISSUES_PAYLOAD = {"action": "opened", "issue": {"number": 1}}
+
+_EVENT_WITH_ORG: dict[str, Any] = {
+    "id": "1001",
+    "type": "WatchEvent",
+    "actor": {"id": 42, "login": "octocat"},
+    "repo": {"id": 7, "name": "octocat/hello-world"},
+    "org": {"id": 999, "login": "octo-org"},
+    "public": True,
+    "created_at": "2026-10-05T14:30:15Z",
+    "payload": _WATCH_PAYLOAD,
+}
+
+_EVENT_WITHOUT_ORG: dict[str, Any] = {
+    "id": "1002",
+    "type": "IssuesEvent",
+    "actor": {"id": 43, "login": "hubot"},
+    "repo": {"id": 8, "name": "octocat/spoon-knife"},
+    "public": True,
+    "created_at": "2026-10-05T14:45:00Z",
+    "payload": _ISSUES_PAYLOAD,
+}
+
+
+def _as_rows(table: pa.Table) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = table.to_pylist()
+    return rows
+
+
+def test_events_to_arrow_table_round_trips_two_events() -> None:
+    table = events_to_arrow_table(
+        [_EVENT_WITH_ORG, _EVENT_WITHOUT_ORG], _INGEST_RUN_ID, _INGESTED_AT
+    )
+    rows = _as_rows(table)
+    assert len(rows) == 2
+
+    row0, row1 = rows[0], rows[1]
+
+    # Event 0 — WatchEvent with org.
+    assert row0["event_id"] == "1001"
+    assert row0["event_type"] == "WatchEvent"
+    assert row0["actor_id"] == 42
+    assert row0["actor_login"] == "octocat"
+    assert row0["repo_id"] == 7
+    assert row0["repo_name"] == "octocat/hello-world"
+    assert row0["org_id"] == 999
+    assert row0["org_login"] == "octo-org"
+    assert row0["is_public"] is True
+    # payload is JSON-serialized to a string (pa.string()); round-trip it.
+    assert json.loads(row0["payload"]) == _WATCH_PAYLOAD
+    assert row0["created_at"] == datetime(2026, 10, 5, 14, 30, 15, tzinfo=UTC)
+    # event_hour = created_at truncated to the hour.
+    assert row0["event_hour"] == datetime(2026, 10, 5, 14, 0, 0, tzinfo=UTC)
+    assert row0["ingest_run_id"] == _INGEST_RUN_ID
+    assert row0["ingested_at"] == _INGESTED_AT
+
+    # Event 1 — IssuesEvent without org: org_id / org_login null.
+    assert row1["event_id"] == "1002"
+    assert row1["event_type"] == "IssuesEvent"
+    assert row1["actor_id"] == 43
+    assert row1["actor_login"] == "hubot"
+    assert row1["repo_id"] == 8
+    assert row1["repo_name"] == "octocat/spoon-knife"
+    assert row1["org_id"] is None
+    assert row1["org_login"] is None
+    assert row1["is_public"] is True
+    assert json.loads(row1["payload"]) == _ISSUES_PAYLOAD
+    assert row1["created_at"] == datetime(2026, 10, 5, 14, 45, 0, tzinfo=UTC)
+    assert row1["event_hour"] == datetime(2026, 10, 5, 14, 0, 0, tzinfo=UTC)
+    assert row1["ingest_run_id"] == _INGEST_RUN_ID
+    assert row1["ingested_at"] == _INGESTED_AT
+
+
+def test_events_to_arrow_table_schema_equals_raw_schema() -> None:
+    table = events_to_arrow_table(
+        [_EVENT_WITH_ORG, _EVENT_WITHOUT_ORG], _INGEST_RUN_ID, _INGESTED_AT
+    )
+    # Schema equality (types + names + nullability). pyarrow's Schema __eq__
+    # compares fields; metadata is empty on both sides so no .equals() needed.
+    assert table.schema == RAW_SCHEMA
+
+
+def test_events_to_arrow_table_empty_input_produces_empty_table() -> None:
+    table = events_to_arrow_table([], _INGEST_RUN_ID, _INGESTED_AT)
+    assert table.num_rows == 0
+    assert table.schema == RAW_SCHEMA
+
+
+# FM-06: missing or null required field. The function's docstring names
+# these required input fields; dropping any one of them must raise KeyError.
+_REQUIRED_FIELD_DROPS: list[tuple[str, dict[str, Any]]] = [
+    ("id", {k: v for k, v in _EVENT_WITH_ORG.items() if k != "id"}),
+    ("type", {k: v for k, v in _EVENT_WITH_ORG.items() if k != "type"}),
+    (
+        "actor.id",
+        {
+            **{k: v for k, v in _EVENT_WITH_ORG.items() if k != "actor"},
+            "actor": {"login": "octocat"},
+        },
+    ),
+    (
+        "repo.id",
+        {
+            **{k: v for k, v in _EVENT_WITH_ORG.items() if k != "repo"},
+            "repo": {"name": "octocat/hello-world"},
+        },
+    ),
+    ("public", {k: v for k, v in _EVENT_WITH_ORG.items() if k != "public"}),
+    ("created_at", {k: v for k, v in _EVENT_WITH_ORG.items() if k != "created_at"}),
+    ("payload", {k: v for k, v in _EVENT_WITH_ORG.items() if k != "payload"}),
+]
+
+
+@pytest.mark.failure_mode("FM-06")
+@pytest.mark.parametrize(
+    ("missing_field", "event"),
+    _REQUIRED_FIELD_DROPS,
+    ids=[name for name, _ev in _REQUIRED_FIELD_DROPS],
+)
+def test_events_to_arrow_table_raises_keyerror_on_missing_required_field(
+    missing_field: str, event: dict[str, Any]
+) -> None:
+    with pytest.raises(KeyError):
+        events_to_arrow_table([event], _INGEST_RUN_ID, _INGESTED_AT)
+
+
+@pytest.mark.parametrize(
+    ("created_at_str", "expected_hour"),
+    [
+        # End-of-hour: 14:59:59Z → event_hour = 14:00:00+00:00.
+        (
+            "2026-10-05T14:59:59Z",
+            datetime(2026, 10, 5, 14, 0, 0, tzinfo=UTC),
+        ),
+        # Start-of-hour: 00:00:00Z → event_hour = 00:00:00+00:00 (same instant).
+        (
+            "2026-10-05T00:00:00Z",
+            datetime(2026, 10, 5, 0, 0, 0, tzinfo=UTC),
+        ),
+    ],
+    ids=["end_of_hour", "start_of_hour"],
+)
+def test_events_to_arrow_table_event_hour_truncates_to_hour(
+    created_at_str: str, expected_hour: datetime
+) -> None:
+    event = {**_EVENT_WITH_ORG, "created_at": created_at_str}
+    table = events_to_arrow_table([event], _INGEST_RUN_ID, _INGESTED_AT)
+    assert table.to_pylist()[0]["event_hour"] == expected_hour

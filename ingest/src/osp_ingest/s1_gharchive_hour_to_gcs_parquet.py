@@ -11,6 +11,7 @@ under roadmap M3.
 import gzip
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
@@ -86,3 +87,54 @@ def parse_ndjson_gz(data: bytes) -> list[dict[str, Any]]:
             )
         events.append(parsed)
     return events
+
+
+def events_to_arrow_table(
+    events: list[dict[str, Any]],
+    ingest_run_id: str,
+    ingested_at: datetime,
+) -> pa.Table:
+    """Turn parsed GH Archive events into a ``pa.Table`` matching ``RAW_SCHEMA``.
+
+    Flattens GH Archive's nested shape (``actor.id``, ``repo.name``,
+    ``org.id``, ``org.login``) into the 14 contract columns; derives
+    ``event_hour`` as ``created_at`` truncated to the hour; serializes
+    ``payload`` to a JSON string so it maps onto the contract's JSON
+    column via ``pa.string()``; and stamps every row with the given
+    ``ingest_run_id`` and ``ingested_at``.
+
+    Spec: docs/data_contract.md §4.1 (columns, types, nullability) and
+    §3.1 (``created_at`` is UTC, GH Archive ``Z``-suffixed).
+
+    Raises:
+        ``KeyError`` — a required field (``id``, ``type``, ``actor.id``,
+        ``repo.id``, ``public``, ``created_at``, ``payload``) is missing.
+        This is FM-06 at the Python layer; the Great Expectations suite
+        and the ``REQUIRED`` schema on load are the other two backstops.
+    """
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        created_at = datetime.fromisoformat(event["created_at"])
+        event_hour = created_at.replace(minute=0, second=0, microsecond=0)
+        actor = event["actor"]
+        repo = event["repo"]
+        org = event.get("org") or {}
+        rows.append(
+            {
+                "event_id": event["id"],
+                "event_type": event["type"],
+                "actor_id": actor["id"],
+                "actor_login": actor.get("login"),
+                "repo_id": repo["id"],
+                "repo_name": repo.get("name"),
+                "org_id": org.get("id"),
+                "org_login": org.get("login"),
+                "is_public": event["public"],
+                "payload": json.dumps(event["payload"]),
+                "created_at": created_at,
+                "event_hour": event_hour,
+                "ingest_run_id": ingest_run_id,
+                "ingested_at": ingested_at,
+            }
+        )
+    return pa.Table.from_pylist(rows, schema=RAW_SCHEMA)
