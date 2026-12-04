@@ -290,4 +290,6 @@ def upload_parquet(
     propagate as-is. The orchestrator decides whether a given failure is
     retryable.
     """
-    raise NotImplementedError
+    blob = client.bucket(bucket_name).blob(blob_path)
+    blob.upload_from_string(data, content_type=_PARQUET_CONTENT_TYPE)
+    return f"gs://{bucket_name}/{blob_path}"
