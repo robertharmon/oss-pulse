@@ -16,8 +16,11 @@ import pytest
 
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     RAW_SCHEMA,
+    BatchQualityError,
     EmptyFileError,
     MissingHourError,
+    MissingRequiredFieldError,
+    OutOfHourEventError,
     TransientFetchError,
     TruncatedDownloadError,
     events_to_arrow_table,
@@ -26,6 +29,7 @@ from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     parse_ndjson_gz,
     table_to_parquet_bytes,
     upload_parquet,
+    validate_batch,
 )
 
 # -----------------------------------------------------------------------------
@@ -723,3 +727,121 @@ def test_upload_parquet_accepts_empty_data() -> None:
     uri = upload_parquet(client, _BUCKET, _BLOB_PATH, b"")
     assert uri == f"gs://{_BUCKET}/{_BLOB_PATH}"
     assert client.buckets[_BUCKET].blobs[_BLOB_PATH].data == b""
+
+
+# -----------------------------------------------------------------------------
+# validate_batch — data_contract.md §3.3 (FM-06, FM-09, FM-12)
+# -----------------------------------------------------------------------------
+
+_EXPECTED_HOUR = datetime(2026, 10, 5, 14, tzinfo=UTC)
+
+
+def _make_event(
+    event_id: str,
+    created_at: str = "2026-10-05T14:00:00Z",
+    event_type: str = "WatchEvent",
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": event_id,
+        "type": event_type,
+        "actor": {"id": 42, "login": "octocat"},
+        "repo": {"id": 7, "name": "octocat/hello-world"},
+        "public": True,
+        "created_at": created_at,
+        "payload": payload if payload is not None else {"action": "started"},
+    }
+
+
+def _five_valid_events() -> list[dict[str, Any]]:
+    # All inside hour 14 on 2026-10-05.
+    return [
+        _make_event("1001", "2026-10-05T14:00:00Z"),
+        _make_event(
+            "1002",
+            "2026-10-05T14:15:00Z",
+            event_type="IssuesEvent",
+            payload={"action": "opened"},
+        ),
+        _make_event("1003", "2026-10-05T14:30:30Z"),
+        _make_event(
+            "1004",
+            "2026-10-05T14:45:12Z",
+            event_type="IssuesEvent",
+            payload={"action": "closed"},
+        ),
+        _make_event("1005", "2026-10-05T14:59:59Z"),
+    ]
+
+
+def test_validate_batch_happy_path_returns_none() -> None:
+    events = _five_valid_events()
+    # Call without binding: mypy complains about asserting `is None` on a
+    # typed `-> None`. Reaching the next line proves the call didn't raise.
+    validate_batch(events, expected_hour=_EXPECTED_HOUR)
+
+
+_REQUIRED_TOP_LEVEL_FIELDS = [
+    "id",
+    "type",
+    "created_at",
+    "actor",
+    "repo",
+    "public",
+    "payload",
+]
+
+
+@pytest.mark.failure_mode("FM-06")
+@pytest.mark.parametrize("field", _REQUIRED_TOP_LEVEL_FIELDS)
+def test_validate_batch_missing_required_field_raises(field: str) -> None:
+    events = _five_valid_events()
+    # Drop `field` from one event (index 2) while keeping the others valid.
+    events[2] = {k: v for k, v in events[2].items() if k != field}
+    with pytest.raises(MissingRequiredFieldError):
+        validate_batch(events, expected_hour=_EXPECTED_HOUR)
+
+
+@pytest.mark.failure_mode("FM-09")
+def test_validate_batch_one_event_out_of_hour_raises() -> None:
+    events = _five_valid_events()
+    # Shift one event to the next hour (one second past the boundary).
+    events[3] = {**events[3], "created_at": "2026-10-05T15:00:01Z"}
+    with pytest.raises(OutOfHourEventError):
+        validate_batch(events, expected_hour=_EXPECTED_HOUR)
+
+
+@pytest.mark.failure_mode("FM-09")
+def test_validate_batch_all_in_hour_14_rejected_for_hour_15() -> None:
+    events = _five_valid_events()
+    expected = datetime(2026, 10, 5, 15, tzinfo=UTC)
+    with pytest.raises(OutOfHourEventError):
+        validate_batch(events, expected_hour=expected)
+
+
+@pytest.mark.failure_mode("FM-12")
+def test_validate_batch_empty_batch_raises_quality() -> None:
+    with pytest.raises(BatchQualityError):
+        validate_batch([], expected_hour=_EXPECTED_HOUR)
+
+
+@pytest.mark.failure_mode("FM-12")
+def test_validate_batch_too_many_rows_raises_quality() -> None:
+    # 30,001 synthetic valid events: 4x the measured §3.2.1 upper
+    # bound (7,736), so exceeds the docstring's 30,000-row ceiling by one.
+    events = [_make_event(str(i)) for i in range(30_001)]
+    with pytest.raises(BatchQualityError):
+        validate_batch(events, expected_hour=_EXPECTED_HOUR)
+
+
+@pytest.mark.failure_mode("FM-09")
+@pytest.mark.failure_mode("FM-06")
+def test_validate_batch_fm09_wins_over_fm06() -> None:
+    # Precedence per data_contract.md §3.3: FM-09 > FM-06 > FM-12.
+    # Build a batch with BOTH a missing-id event AND an out-of-hour event;
+    # FM-09 must be the one raised.
+    events = _five_valid_events()
+    events[1] = {k: v for k, v in events[1].items() if k != "id"}  # FM-06
+    events[3] = {**events[3], "created_at": "2026-10-05T15:00:01Z"}  # FM-09
+    with pytest.raises(OutOfHourEventError):
+        validate_batch(events, expected_hour=_EXPECTED_HOUR)
