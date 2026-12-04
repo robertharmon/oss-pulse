@@ -82,6 +82,23 @@ module = ["google", "google.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# pandas ships no py.typed; stubs live in pandas-stubs, which we don't
+# add. Only s1's validate_batch uses it (through great-expectations).
+module = ["pandas", "pandas.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# great-expectations is partially typed and re-exports its concrete
+# Expectation classes through a plugin loader mypy can't follow, so
+# imports like ExpectColumnValuesToNotBeNull trigger [attr-defined]
+# even though they exist at runtime. ADR 0001 / roadmap M3 §4.1 chose
+# GE knowing it was heavy; skipping its typing is a proportionate
+# trade-off versus writing wrapper shims.
+module = ["great_expectations", "great_expectations.*"]
+ignore_missing_imports = true
+ignore_errors = true
+
+[[tool.mypy.overrides]]
 # Dev spike script runs with ephemeral deps (uv run --with ...); not part
 # of the project's committed deps, so strict-mypy skips it.
 module = ["scripts.dev_spike_parquet_load"]
