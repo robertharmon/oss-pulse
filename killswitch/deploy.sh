@@ -40,6 +40,11 @@ deploy() {
     --member="serviceAccount:$sa" --role=roles/billing.projectManager
   gcloud projects add-iam-policy-binding "$project" --condition=None \
     --member="serviceAccount:$sa" --role=roles/browser
+  # Required by Eventarc for Pub/Sub trigger validation at deploy time;
+  # without it, `gcloud functions deploy` fails on the first create with
+  # an INVALID_ARGUMENT on the Eventarc trigger (Session 09, 2026-12-01).
+  gcloud projects add-iam-policy-binding "$project" --condition=None \
+    --member="serviceAccount:$sa" --role=roles/serviceusage.serviceUsageConsumer
   billing_account=$(gcloud billing projects describe "$project" \
     --format='value(billingAccountName)')
   gcloud billing accounts add-iam-policy-binding "${billing_account#billingAccounts/}" \

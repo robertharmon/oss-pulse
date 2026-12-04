@@ -154,6 +154,7 @@ Condition):
 | `principalSet://…dev…/attribute.repository_id/1406578436` | `sa:osp-ci-dev` | `roles/iam.workloadIdentityUser` | - | Any workflow in this repo may act as dev CI. Dev only. |
 | `serviceAccount:osp-killswitch-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/billing.projectManager` | - | Unlink billing when the budget is crossed. |
 | `serviceAccount:osp-killswitch-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/browser` | - | Google's "modify project billing" permissions need Project Browser alongside Project Billing Manager. |
+| `serviceAccount:osp-killswitch-dev@…` | `project:oss-pulse-dev-<yyyy>` | `roles/serviceusage.serviceUsageConsumer` | - | Eventarc Pub/Sub trigger validation at deploy time; without it, `gcloud functions deploy` fails on the first create (Session 09, 2026-12-01). |
 | `serviceAccount:osp-killswitch-dev@…` | `billing-account:<billing-account-id>` | `roles/billing.viewer` | - | Also required by Google to change a project's billing link. Applied by the author on the billing account. |
 | `serviceAccount:osp-killswitch-dev@…` | `run-service:oss-pulse-dev-<yyyy>/us-central1/osp-killswitch-dev` | `roles/run.invoker` | - | The Pub/Sub trigger runs as this identity and must be allowed to call the function. |
 
@@ -190,6 +191,7 @@ Condition):
 | `principalSet://…prod…/attribute.gh_env/prod-deploy` | `sa:osp-deploy-prod` | `roles/iam.workloadIdentityUser` | - | Only `prod-deploy` jobs (author-approved, `main` only). |
 | `serviceAccount:osp-killswitch-prod@…` | `project:oss-pulse-<yyyy>` | `roles/billing.projectManager` | - | As in dev. |
 | `serviceAccount:osp-killswitch-prod@…` | `project:oss-pulse-<yyyy>` | `roles/browser` | - | As in dev. |
+| `serviceAccount:osp-killswitch-prod@…` | `project:oss-pulse-<yyyy>` | `roles/serviceusage.serviceUsageConsumer` | - | As in dev. |
 | `serviceAccount:osp-killswitch-prod@…` | `billing-account:<billing-account-id>` | `roles/billing.viewer` | - | As in dev. |
 | `serviceAccount:osp-killswitch-prod@…` | `run-service:oss-pulse-<yyyy>/us-central1/osp-killswitch-prod` | `roles/run.invoker` | - | As in dev. |
 
@@ -225,8 +227,11 @@ which only the author merges into.
 **Confirmed during the build, then updated here:**
 - Whether `run.builder` alone covers everything `osp-build-prod` needs
   (Artifact Registry push, logs, source bucket read).
-- Whether the three kill-switch grants above suffice. Google's own
-  sample uses the much broader `billing.admin`.
+- ~~Whether the three kill-switch grants above suffice. Google's own
+  sample uses the much broader `billing.admin`.~~ Confirmed 2026-12-01
+  (Session 09): four grants are needed — the three billing ones plus
+  `serviceusage.serviceUsageConsumer` for Eventarc Pub/Sub trigger
+  validation. Still narrower than Google's `billing.admin` sample.
 - That `gcloud run deploy --source` accepts the custom build identity
   (`--build-service-account`) and its required logging setting.
 - The language-lookup job (data contract §5.7, option A), if chosen, adds
@@ -287,6 +292,7 @@ disagree, §4 wins.
 
 | Date | Change |
 |---|---|
+| 2026-12-04 | §4.1/§4.2: `roles/serviceusage.serviceUsageConsumer` added to both kill-switch SAs; confirmation note updated from three grants to four. Matches the deploy script, which now applies all four grants on first create (Session 09 incident). |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): removed bot Google account principal and its `serviceAccountTokenCreator` grant on `osp-builder-dev`; §6 bot-token/`gcloud`-login rows replaced by author-login rows; preamble and §3/§4.1 updated to say the author runs builder-side dev commands. No Terraform changes. |
 | 2026-11-18 | ADR 0003: ingest and dbt are Cloud Run jobs; `run-job:` scope type added; Scheduler's grants move to the jobs. |
 | 2026-11-18 | §4.2/§5: dashboard read scope stated honestly (whole analytics dataset). §6: Slack webhook becomes an environment secret on protected branches. |
