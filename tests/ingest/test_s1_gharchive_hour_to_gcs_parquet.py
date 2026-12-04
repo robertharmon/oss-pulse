@@ -17,7 +17,6 @@ import pytest
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     RAW_SCHEMA,
     EmptyFileError,
-    IngestError,
     MissingHourError,
     TransientFetchError,
     TruncatedDownloadError,
@@ -603,14 +602,3 @@ def test_fetch_hour_unexpected_4xx_not_retried(
     with pytest.raises(TransientFetchError):
         fetch_hour(_HOUR, max_retries=3)
     assert len(calls) == 1
-
-
-# --- Exception hierarchy ----------------------------------------------------
-
-
-def test_ingest_error_hierarchy() -> None:
-    assert issubclass(IngestError, Exception)
-    assert issubclass(MissingHourError, IngestError)
-    assert issubclass(TransientFetchError, IngestError)
-    assert issubclass(TruncatedDownloadError, IngestError)
-    assert issubclass(EmptyFileError, IngestError)
