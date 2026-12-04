@@ -169,3 +169,54 @@ def table_to_parquet_bytes(table: pa.Table) -> bytes:
     sink = pa.BufferOutputStream()
     pq.write_table(table, sink, compression="zstd")
     return sink.getvalue().to_pybytes()  # type: ignore[no-any-return]
+
+
+class IngestError(Exception):
+    """Base for ingest-layer failures that map to data-contract failure modes."""
+
+
+class MissingHourError(IngestError):
+    """GH Archive returned 404 for the requested hour (FM-01)."""
+
+
+class TransientFetchError(IngestError):
+    """HTTP 5xx, timeout or network error on the GET, after retries (FM-03)."""
+
+
+class TruncatedDownloadError(IngestError):
+    """Bytes received did not match ``Content-Length``, after retries (FM-04)."""
+
+
+class EmptyFileError(IngestError):
+    """GH Archive returned a zero-byte body (FM-05)."""
+
+
+def fetch_hour(
+    hour: str,
+    *,
+    timeout: float = 30.0,
+    max_retries: int = 3,
+) -> bytes:
+    """Fetch one GH Archive hour's gzipped bytes.
+
+    Builds the URL with ``gharchive_hour_url`` and issues a single
+    blocking GET per attempt.
+
+    Spec: docs/data_contract.md §3.3 (FM-01/03/04/05 and the 3-attempt
+    in-run retry rule for transient failures).
+
+    Raises:
+        ``ValueError`` — ``hour`` doesn't match the project's
+        ``YYYY-MM-DD-HH`` grammar (same shape as ``gharchive_hour_url``).
+        ``MissingHourError`` — HTTP 404 (FM-01); not retried, since a 404
+        means the hour isn't published, and scheduled runs retry it.
+        ``TransientFetchError`` — 5xx, timeout, or network error on every
+        attempt, up to ``max_retries`` (FM-03). An unexpected non-404 4xx
+        also surfaces here on the first attempt.
+        ``TruncatedDownloadError`` — bytes received ≠ ``Content-Length``
+        on every attempt (FM-04; contract §3.3 says FM-04 is treated as
+        FM-03, i.e. retried in-run).
+        ``EmptyFileError`` — the response body has length zero (FM-05);
+        not retried.
+    """
+    raise NotImplementedError
