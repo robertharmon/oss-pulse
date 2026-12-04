@@ -3,7 +3,11 @@ name = "osp-ingest"
 version = "0.0.0"
 description = "oss-pulse hourly ingest: GH Archive hour -> GCS Parquet -> BigQuery raw"
 requires-python = ">=3.11,<3.12"
-dependencies = []
+dependencies = [
+    # Parquet writer and the schema that pins REQUIRED columns to match
+    # data_contract.md §4.1. Used by s1 and the dev-spike measurements.
+    "pyarrow>=18.0,<19.0",
+]
 
 [build-system]
 requires = ["hatchling>=1.25"]
