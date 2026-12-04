@@ -21,6 +21,7 @@ from urllib.request import urlopen
 # package we chose not to add.
 import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
+from google.cloud import storage  # type: ignore[import-untyped]
 
 _PROJECT_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{2})")
 
@@ -263,3 +264,30 @@ def fetch_hour(
     raise TransientFetchError(
         f"GH Archive failing after {max_retries} attempts for {hour}"
     ) from last_err
+
+
+_PARQUET_CONTENT_TYPE = "application/vnd.apache.parquet"
+
+
+def upload_parquet(
+    client: storage.Client,
+    bucket_name: str,
+    blob_path: str,
+    data: bytes,
+) -> str:
+    """Upload ``data`` to ``gs://{bucket_name}/{blob_path}`` and return its URI.
+
+    The caller owns ``client``'s lifetime via ``with`` (DECISIONS §7); this
+    function neither constructs nor closes it. Content-Type is set to
+    ``application/vnd.apache.parquet`` so GCS object listings identify the
+    blob honestly.
+
+    Spec: docs/architecture.md §2 (GCS layout) and docs/access_matrix.md
+    §4 (ingest's ``storage.objectUser`` grant on ``osp-raw-events-<env>``
+    allows this create/overwrite).
+
+    Fails fast on any GCS error (DECISIONS §6): the client's exceptions
+    propagate as-is. The orchestrator decides whether a given failure is
+    retryable.
+    """
+    raise NotImplementedError
