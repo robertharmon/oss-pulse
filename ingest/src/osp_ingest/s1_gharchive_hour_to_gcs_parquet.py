@@ -138,3 +138,26 @@ def events_to_arrow_table(
             }
         )
     return pa.Table.from_pylist(rows, schema=RAW_SCHEMA)
+
+
+def gcs_blob_path_for_hour(hour: str) -> str:
+    """Return the GCS blob path for one GH Archive hour's Parquet file.
+
+    ``"2026-10-05-14"`` becomes
+    ``"gharchive/year=2026/month=10/day=05/hour=14.parquet"`` — Hive-style
+    partition key/value pairs, zero-padded (architecture.md §2 diagram
+    and the module header's ``Writes:`` line). Same ``YYYY-MM-DD-HH``
+    hour grammar as ``gharchive_hour_url``.
+    """
+    raise NotImplementedError
+
+
+def table_to_parquet_bytes(table: pa.Table) -> bytes:
+    """Serialize ``table`` to Zstandard-compressed Parquet as bytes.
+
+    Zstandard per the roadmap M3 bullet ("Parquet is Zstandard"). Returns
+    bytes rather than writing to a path so the GCS upload step (next PR)
+    can pass them straight to a blob and tests can round-trip without
+    touching disk.
+    """
+    raise NotImplementedError
