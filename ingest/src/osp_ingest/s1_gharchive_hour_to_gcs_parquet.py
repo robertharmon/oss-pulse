@@ -112,4 +112,29 @@ def events_to_arrow_table(
         This is FM-06 at the Python layer; the Great Expectations suite
         and the ``REQUIRED`` schema on load are the other two backstops.
     """
-    raise NotImplementedError
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        created_at = datetime.fromisoformat(event["created_at"])
+        event_hour = created_at.replace(minute=0, second=0, microsecond=0)
+        actor = event["actor"]
+        repo = event["repo"]
+        org = event.get("org") or {}
+        rows.append(
+            {
+                "event_id": event["id"],
+                "event_type": event["type"],
+                "actor_id": actor["id"],
+                "actor_login": actor.get("login"),
+                "repo_id": repo["id"],
+                "repo_name": repo.get("name"),
+                "org_id": org.get("id"),
+                "org_login": org.get("login"),
+                "is_public": event["public"],
+                "payload": json.dumps(event["payload"]),
+                "created_at": created_at,
+                "event_hour": event_hour,
+                "ingest_run_id": ingest_run_id,
+                "ingested_at": ingested_at,
+            }
+        )
+    return pa.Table.from_pylist(rows, schema=RAW_SCHEMA)
