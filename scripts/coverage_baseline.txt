@@ -5,8 +5,6 @@
 
 # Ingest, roadmap M3
 FM-02
-FM-09
-FM-12
 FM-13
 FM-14
 FM-18
