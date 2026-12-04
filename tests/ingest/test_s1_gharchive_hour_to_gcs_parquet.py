@@ -18,6 +18,7 @@ from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     RAW_SCHEMA,
     BatchQualityError,
     EmptyFileError,
+    IngestResult,
     MissingHourError,
     MissingRequiredFieldError,
     OutOfHourEventError,
@@ -26,6 +27,7 @@ from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     events_to_arrow_table,
     fetch_hour,
     gcs_blob_path_for_hour,
+    ingest_hour,
     parse_ndjson_gz,
     table_to_parquet_bytes,
     upload_parquet,
@@ -845,3 +847,294 @@ def test_validate_batch_fm09_wins_over_fm06() -> None:
     events[3] = {**events[3], "created_at": "2026-10-05T15:00:01Z"}  # FM-09
     with pytest.raises(OutOfHourEventError):
         validate_batch(events, expected_hour=_EXPECTED_HOUR)
+
+
+# -----------------------------------------------------------------------------
+# ingest_hour — orchestrator; data_contract.md §3.3 + §4.5 and
+# architecture.md §4.2
+# -----------------------------------------------------------------------------
+
+import uuid  # noqa: E402
+
+_HOUR_14 = "2026-10-05-14"
+_URL_14 = "https://data.gharchive.org/2026-10-05-14.json.gz"
+
+
+def _gzip_json_lines(objs: list[dict[str, Any]]) -> bytes:
+    body = "\n".join(json.dumps(o) for o in objs)
+    return gzip.compress(body.encode("utf-8"))
+
+
+def _install_fake_fetch(
+    monkeypatch: pytest.MonkeyPatch, fake: Any
+) -> list[tuple[Any, ...]]:
+    """Patch the s1 module's urlopen; return the call log."""
+    calls: list[tuple[Any, ...]] = []
+
+    def wrapper(url: Any, timeout: Any = None) -> Any:
+        calls.append((url, timeout))
+        return fake(url, timeout=timeout)
+
+    monkeypatch.setattr(
+        "osp_ingest.s1_gharchive_hour_to_gcs_parquet.urlopen",
+        wrapper,
+        raising=False,
+    )
+    return calls
+
+
+def _three_valid_events_hour14() -> list[dict[str, Any]]:
+    return [
+        _make_event("2001", "2026-10-05T14:00:00Z"),
+        _make_event(
+            "2002",
+            "2026-10-05T14:30:00Z",
+            event_type="IssuesEvent",
+            payload={"action": "opened"},
+        ),
+        _make_event("2003", "2026-10-05T14:59:00Z"),
+    ]
+
+
+# --- 1. Happy path ----------------------------------------------------------
+
+
+def test_ingest_hour_happy_path(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    events = _three_valid_events_hour14()
+    body = _gzip_json_lines(events)
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_fake_fetch(monkeypatch, fake)
+
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert isinstance(result, IngestResult)
+    assert result.outcome == "success"
+    assert result.failure_mode is None
+    assert result.error_message is None
+    assert result.hour == _HOUR_14
+    assert result.expected_hour == datetime(2026, 10, 5, 14, tzinfo=UTC)
+    assert result.trigger == "schedule"
+    # UUID4
+    parsed_uuid = uuid.UUID(result.ingest_run_id)
+    assert parsed_uuid.version == 4
+    # Timestamps
+    assert result.started_at.tzinfo is not None
+    assert result.finished_at.tzinfo is not None
+    assert result.started_at <= result.finished_at
+    # Counts
+    assert result.bytes_downloaded == len(body)
+    assert result.lines_read == 3
+    assert result.parquet_rows == 3
+    # URI + GCS capture
+    expected_path = gcs_blob_path_for_hour(_HOUR_14)
+    assert result.gcs_uri == f"gs://{_BUCKET}/{expected_path}"
+    bucket = client.buckets[_BUCKET]
+    blob = bucket.blobs[expected_path]
+    assert blob.content_type == "application/vnd.apache.parquet"
+    # End-to-end round-trip: the bytes on GCS match a table rebuilt from
+    # the same parsed events with the same ingest_run_id / ingested_at.
+    assert blob.data is not None
+    read_back = pq.read_table(pa.BufferReader(blob.data))
+    expected_table = events_to_arrow_table(
+        events,
+        ingest_run_id=result.ingest_run_id,
+        ingested_at=result.started_at,
+    )
+    assert read_back.equals(expected_table)
+
+
+# --- 2. FM-01 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-01")
+def test_ingest_hour_fm01_missing(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise HTTPError(_URL_14, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "missing"
+    assert result.failure_mode == "FM-01"
+    assert result.gcs_uri is None
+    assert result.bytes_downloaded is None
+    assert result.lines_read is None
+    assert result.parquet_rows is None
+    assert result.error_message is not None
+    assert "404" in result.error_message or _HOUR_14 in result.error_message
+    assert client.buckets == {}
+
+
+# --- 3. FM-03 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-03")
+def test_ingest_hour_fm03_transient(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise URLError("dns fail")
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "failed"
+    assert result.failure_mode == "FM-03"
+    assert result.gcs_uri is None
+    assert client.buckets == {}
+
+
+# --- 4. FM-04 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-04")
+def test_ingest_hour_fm04_truncated(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(b"hi", headers={"Content-Length": "100"})
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "failed"
+    assert result.failure_mode == "FM-04"
+    assert client.buckets == {}
+
+
+# --- 5. FM-05 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-05")
+def test_ingest_hour_fm05_empty(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(b"", headers={"Content-Length": "0"})
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "failed"
+    assert result.failure_mode == "FM-05"
+    assert client.buckets == {}
+
+
+# --- 6. FM-06 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-06")
+def test_ingest_hour_fm06_missing_field(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    events = _three_valid_events_hour14()
+    events[1] = {k: v for k, v in events[1].items() if k != "id"}  # drop id
+    body = _gzip_json_lines(events)
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "failed"
+    assert result.failure_mode == "FM-06"
+    assert client.buckets == {}
+
+
+# --- 7. FM-09 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-09")
+def test_ingest_hour_fm09_out_of_hour(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    events = _three_valid_events_hour14()
+    events[2] = {**events[2], "created_at": "2026-10-05T15:00:01Z"}
+    body = _gzip_json_lines(events)
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "failed"
+    assert result.failure_mode == "FM-09"
+    assert client.buckets == {}
+
+
+# --- 8. FM-12 ---------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-12")
+def test_ingest_hour_fm12_empty_batch(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    body = gzip.compress(b"")
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient()
+    result = ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+    assert result.outcome == "failed"
+    assert result.failure_mode == "FM-12"
+    assert client.buckets == {}
+
+
+# --- 9. Unexpected exception propagates -------------------------------------
+
+
+def test_ingest_hour_propagates_unexpected(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    events = _three_valid_events_hour14()
+    body = _gzip_json_lines(events)
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_fake_fetch(monkeypatch, fake)
+    client = _FakeClient(raise_on_upload=RuntimeError("boom"))
+    with pytest.raises(RuntimeError, match="boom"):
+        ingest_hour(_HOUR_14, gcs_client=client, bucket_name=_BUCKET)
+
+
+# --- 10. trigger reflected on result ----------------------------------------
+
+
+@pytest.mark.parametrize("trigger", ["backfill", "replay"])
+def test_ingest_hour_trigger_reflected(
+    trigger: str, monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    events = _three_valid_events_hour14()
+    body = _gzip_json_lines(events)
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_fake_fetch(monkeypatch, fake)
+    result = ingest_hour(
+        _HOUR_14,
+        gcs_client=_FakeClient(),
+        bucket_name=_BUCKET,
+        trigger=trigger,  # type: ignore[arg-type]
+    )
+    assert result.trigger == trigger
