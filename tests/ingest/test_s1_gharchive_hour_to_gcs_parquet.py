@@ -16,7 +16,12 @@ import pytest
 
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     RAW_SCHEMA,
+    EmptyFileError,
+    MissingHourError,
+    TransientFetchError,
+    TruncatedDownloadError,
     events_to_arrow_table,
+    fetch_hour,
     gcs_blob_path_for_hour,
     parse_ndjson_gz,
     table_to_parquet_bytes,
@@ -382,3 +387,218 @@ def test_table_to_parquet_bytes_empty_table_round_trips() -> None:
     read_back = pq.read_table(pa.BufferReader(blob))
     assert read_back.num_rows == 0
     assert read_back.schema == RAW_SCHEMA
+
+
+# -----------------------------------------------------------------------------
+# fetch_hour — data_contract.md §3.3 (FM-01, FM-03, FM-04, FM-05)
+# -----------------------------------------------------------------------------
+
+from urllib.error import HTTPError, URLError  # noqa: E402
+
+_HOUR = "2026-10-05-14"
+_URL = "https://data.gharchive.org/2026-10-05-14.json.gz"
+
+
+class _FakeResponse:
+    """Minimal urlopen-style response object used by the fetch_hour tests."""
+
+    def __init__(
+        self,
+        body: bytes,
+        headers: dict[str, str] | None = None,
+        status: int = 200,
+    ) -> None:
+        self._body = body
+        self.headers = headers or {"Content-Length": str(len(body))}
+        self.status = status
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> _FakeResponse:
+        return self
+
+    def __exit__(self, *a: object) -> None:
+        return None
+
+
+def _install_urlopen(
+    monkeypatch: pytest.MonkeyPatch, fake: Any
+) -> list[tuple[Any, ...]]:
+    """Patch the module's `urlopen` with `fake`, return a call-log list."""
+    calls: list[tuple[Any, ...]] = []
+
+    def wrapper(url: Any, timeout: Any = None) -> Any:
+        calls.append((url, timeout))
+        return fake(url, timeout=timeout)
+
+    # raising=False: the stub doesn't yet import `urlopen` into the module
+    # namespace; the green impl will. Without this flag, the pre-green test
+    # errors out on the patch rather than failing red on `fetch_hour`'s
+    # NotImplementedError.
+    monkeypatch.setattr(
+        "osp_ingest.s1_gharchive_hour_to_gcs_parquet.urlopen",
+        wrapper,
+        raising=False,
+    )
+    return calls
+
+
+@pytest.fixture
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Zero out backoff sleeps so the retry suite stays fast."""
+    # Patch the stdlib `time.sleep` directly: works whether the module
+    # does `import time` or `from time import sleep`, and avoids a
+    # resolution error against the stub (which imports neither yet).
+    import time as _time
+
+    monkeypatch.setattr(_time, "sleep", lambda _s: None)
+
+
+# --- Happy path -------------------------------------------------------------
+
+
+def test_fetch_hour_returns_body_on_200(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = b"hello\nworld"
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(body)
+
+    _install_urlopen(monkeypatch, fake)
+    assert fetch_hour(_HOUR) == body
+
+
+# --- Hour grammar validation ------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["2026-10-05-24", "2026-10-05-xx", "nope"])
+def test_fetch_hour_rejects_malformed_hour(
+    bad: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _install_urlopen(monkeypatch, lambda u, timeout=None: _FakeResponse(b"xx"))
+    with pytest.raises(ValueError, match="not a YYYY-MM-DD-HH hour"):
+        fetch_hour(bad)
+    assert calls == []  # validation happens before any HTTP.
+
+
+# --- FM-01: 404 -------------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-01")
+def test_fetch_hour_404_raises_missing_hour_not_retried(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise HTTPError(_URL, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(MissingHourError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 1
+
+
+# --- FM-03: 5xx, network error, timeout -------------------------------------
+
+
+@pytest.mark.failure_mode("FM-03")
+def test_fetch_hour_5xx_retries_then_transient(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise HTTPError(_URL, 503, "Service Unavailable", {}, None)  # type: ignore[arg-type]
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(TransientFetchError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 3
+
+
+@pytest.mark.failure_mode("FM-03")
+def test_fetch_hour_5xx_recovers_on_second_attempt(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    body = b"ok-after-retry"
+    attempts: list[int] = []
+
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise HTTPError(_URL, 500, "boom", {}, None)  # type: ignore[arg-type]
+        return _FakeResponse(body)
+
+    _install_urlopen(monkeypatch, fake)
+    assert fetch_hour(_HOUR, max_retries=3) == body
+    assert len(attempts) == 2
+
+
+@pytest.mark.failure_mode("FM-03")
+def test_fetch_hour_network_error_retries_then_transient(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise URLError("dns fail")
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(TransientFetchError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 3
+
+
+@pytest.mark.failure_mode("FM-03")
+def test_fetch_hour_timeout_retries_then_transient(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise TimeoutError()
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(TransientFetchError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 3
+
+
+# --- FM-04: truncation ------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-04")
+def test_fetch_hour_truncation_retries_then_truncated(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(b"hi", headers={"Content-Length": "10"})
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(TruncatedDownloadError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 3
+
+
+# --- FM-05: empty body ------------------------------------------------------
+
+
+@pytest.mark.failure_mode("FM-05")
+def test_fetch_hour_empty_body_not_retried(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        return _FakeResponse(b"", headers={"Content-Length": "0"})
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(EmptyFileError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 1
+
+
+# --- Unexpected non-404 4xx: no retry, surfaced as TransientFetchError ------
+
+
+def test_fetch_hour_unexpected_4xx_not_retried(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    def fake(url: Any, timeout: Any = None) -> _FakeResponse:
+        raise HTTPError(_URL, 418, "I'm a teapot", {}, None)  # type: ignore[arg-type]
+
+    calls = _install_urlopen(monkeypatch, fake)
+    with pytest.raises(TransientFetchError):
+        fetch_hour(_HOUR, max_retries=3)
+    assert len(calls) == 1
