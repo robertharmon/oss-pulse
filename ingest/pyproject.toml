@@ -10,6 +10,11 @@ dependencies = [
     # GCS client for s1's upload step. Caller owns the storage.Client
     # lifetime via `with` (DECISIONS §7).
     "google-cloud-storage>=2.18,<4.0",
+    # Batch validation for s1. ADR 0001 and roadmap M3 §4.1 chose GE for
+    # the portfolio story, knowing hand-rolled pyarrow checks would do
+    # the same job. The suite runs over a pandas DataFrame built from
+    # the parsed events; pandas comes in transitively.
+    "great-expectations>=1.0,<2.0",
 ]
 
 [build-system]

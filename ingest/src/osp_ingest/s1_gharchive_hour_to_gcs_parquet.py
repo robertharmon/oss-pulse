@@ -18,6 +18,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 import google.cloud.storage as storage
+import great_expectations as gx
+import pandas as pd
 
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
@@ -294,3 +296,106 @@ def upload_parquet(
     blob = client.bucket(bucket_name).blob(blob_path)
     blob.upload_from_string(data, content_type=_PARQUET_CONTENT_TYPE)
     return f"gs://{bucket_name}/{blob_path}"
+
+
+_REQUIRED_FIELDS = ("id", "type", "created_at", "actor", "repo", "public", "payload")
+_MAX_BATCH_ROWS = 30_000
+
+
+class BatchValidationError(IngestError):
+    """Great Expectations rejected the fetched batch (FM-06/09/12)."""
+
+
+class MissingRequiredFieldError(BatchValidationError):
+    """A record lacks a required top-level field (FM-06)."""
+
+
+class OutOfHourEventError(BatchValidationError):
+    """One or more events' ``created_at`` falls outside the file's hour (FM-09)."""
+
+
+class BatchQualityError(BatchValidationError):
+    """Row-count range or other quality expectation failed (FM-12)."""
+
+
+def validate_batch(
+    events: list[dict[str, Any]],
+    *,
+    expected_hour: datetime,
+) -> None:
+    """Run the Great Expectations suite over ``events`` for ``expected_hour``.
+
+    Returns ``None`` on success; raises on the first failing expectation,
+    mapping each expectation to its failure-mode ID so the audit-row
+    writer can later record the right FM-nn (DECISIONS §6 fail-fast).
+
+    Spec: docs/data_contract.md §3.3 FM-06/09/12 and §4.1 required-field
+    list; the row-count range tracks the measured 5,171-7,736 band
+    (§3.2.1) with a 4x upper bound so a growth day doesn't false-alarm.
+
+    Raises:
+        ``MissingRequiredFieldError`` — one of ``id``, ``type``,
+        ``created_at``, ``actor``, ``repo``, ``public`` or ``payload`` is
+        missing from some event (FM-06; also caught at the Python layer
+        by ``events_to_arrow_table`` and at the BigQuery layer by the
+        REQUIRED schema — this is defense in depth).
+        ``OutOfHourEventError`` — an event's ``created_at``, truncated to
+        the hour, differs from ``expected_hour`` (FM-09).
+        ``BatchQualityError`` — fewer than 1 or more than 30,000 rows
+        (FM-12).
+    """
+    if not events:
+        raise BatchQualityError(
+            f"empty batch (expected 1..{_MAX_BATCH_ROWS} events, got 0)"
+        )
+
+    df = pd.DataFrame(events)
+
+    # FM-09 first per data_contract.md §3.3 precedence. Only rows with a
+    # non-null created_at are checked here; missing created_at is FM-06.
+    if "created_at" in df.columns:
+        expected_ts = pd.Timestamp(expected_hour).tz_convert("UTC")
+        has_ca = df["created_at"].notna()
+        if has_ca.any():
+            parsed = pd.to_datetime(
+                df.loc[has_ca, "created_at"], utc=True, errors="coerce"
+            )
+            hours = parsed.dt.floor("h")
+            off_hour = df.loc[has_ca][hours != expected_ts]
+            if len(off_hour) > 0:
+                raise OutOfHourEventError(
+                    f"{len(off_hour)} event(s) outside expected_hour "
+                    f"{expected_ts.isoformat()}"
+                )
+
+    # Build the GE batch once; FM-06 and FM-12 both validate against it.
+    context = gx.get_context(mode="ephemeral")
+    data_source = context.data_sources.add_pandas("batch_source")
+    asset = data_source.add_dataframe_asset(name="events")
+    batch_definition = asset.add_batch_definition_whole_dataframe(name="batch")
+    batch = batch_definition.get_batch(batch_parameters={"dataframe": df})
+
+    # FM-06: required top-level fields present and non-null.
+    for field in _REQUIRED_FIELDS:
+        if field not in df.columns:
+            raise MissingRequiredFieldError(
+                f"missing required top-level field: {field!r}"
+            )
+        result = batch.validate(
+            gx.expectations.ExpectColumnValuesToNotBeNull(column=field)  # type: ignore[attr-defined]
+        )
+        if not result.success:
+            raise MissingRequiredFieldError(
+                f"required field {field!r} is null in some event"
+            )
+
+    # FM-12: row-count range.
+    result = batch.validate(
+        gx.expectations.ExpectTableRowCountToBeBetween(  # type: ignore[attr-defined]
+            min_value=1, max_value=_MAX_BATCH_ROWS
+        )
+    )
+    if not result.success:
+        raise BatchQualityError(
+            f"batch row count {len(df)} out of range 1..{_MAX_BATCH_ROWS}"
+        )
