@@ -11,12 +11,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
+import pyarrow.parquet as pq  # type: ignore[import-untyped]
 import pytest
 
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     RAW_SCHEMA,
     events_to_arrow_table,
+    gcs_blob_path_for_hour,
     parse_ndjson_gz,
+    table_to_parquet_bytes,
 )
 
 # -----------------------------------------------------------------------------
@@ -293,3 +296,89 @@ def test_events_to_arrow_table_event_hour_truncates_to_hour(
     event = {**_EVENT_WITH_ORG, "created_at": created_at_str}
     table = events_to_arrow_table([event], _INGEST_RUN_ID, _INGESTED_AT)
     assert table.to_pylist()[0]["event_hour"] == expected_hour
+
+
+# -----------------------------------------------------------------------------
+# gcs_blob_path_for_hour — architecture.md §2 (Hive-style layout)
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("hour", "expected"),
+    [
+        # Midnight — path stays zero-padded (unlike GH Archive's URL).
+        (
+            "2026-10-05-00",
+            "gharchive/year=2026/month=10/day=05/hour=00.parquet",
+        ),
+        # Mid-hour.
+        (
+            "2026-10-05-14",
+            "gharchive/year=2026/month=10/day=05/hour=14.parquet",
+        ),
+        # Last hour of the day.
+        (
+            "2026-10-05-23",
+            "gharchive/year=2026/month=10/day=05/hour=23.parquet",
+        ),
+        # Padding on month and day too.
+        (
+            "2026-01-01-09",
+            "gharchive/year=2026/month=01/day=01/hour=09.parquet",
+        ),
+    ],
+)
+def test_gcs_blob_path_for_hour_formats_hive_layout(hour: str, expected: str) -> None:
+    assert gcs_blob_path_for_hour(hour) == expected
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["2026-10-05-24", "2026-10-05-xx", "2026-10-05", "05", ""],
+)
+def test_gcs_blob_path_for_hour_rejects_malformed(bad: str) -> None:
+    # Same error shape as gharchive_hour_url (shared hour grammar).
+    with pytest.raises(ValueError, match="not a YYYY-MM-DD-HH hour"):
+        gcs_blob_path_for_hour(bad)
+
+
+# -----------------------------------------------------------------------------
+# table_to_parquet_bytes — roadmap M3 ("Parquet is Zstandard")
+# -----------------------------------------------------------------------------
+
+
+def _small_table() -> pa.Table:
+    return events_to_arrow_table(
+        [_EVENT_WITH_ORG, _EVENT_WITHOUT_ORG], _INGEST_RUN_ID, _INGESTED_AT
+    )
+
+
+def test_table_to_parquet_bytes_round_trips_small_table() -> None:
+    table = _small_table()
+    blob = table_to_parquet_bytes(table)
+    assert isinstance(blob, bytes)
+    assert len(blob) > 0
+    read_back = pq.read_table(pa.BufferReader(blob))
+    assert read_back.schema == RAW_SCHEMA
+    assert read_back.equals(table)
+
+
+def test_table_to_parquet_bytes_uses_zstd_compression() -> None:
+    table = _small_table()
+    blob = table_to_parquet_bytes(table)
+    pf = pq.ParquetFile(pa.BufferReader(blob))
+    assert pf.num_row_groups >= 1
+    for rg_idx in range(pf.num_row_groups):
+        rg = pf.metadata.row_group(rg_idx)
+        for col_idx in range(rg.num_columns):
+            assert rg.column(col_idx).compression == "ZSTD"
+
+
+def test_table_to_parquet_bytes_empty_table_round_trips() -> None:
+    empty = events_to_arrow_table([], _INGEST_RUN_ID, _INGESTED_AT)
+    blob = table_to_parquet_bytes(empty)
+    assert isinstance(blob, bytes)
+    assert len(blob) > 0
+    read_back = pq.read_table(pa.BufferReader(blob))
+    assert read_back.num_rows == 0
+    assert read_back.schema == RAW_SCHEMA
