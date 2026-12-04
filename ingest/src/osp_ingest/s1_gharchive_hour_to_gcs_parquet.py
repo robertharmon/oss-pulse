@@ -5,13 +5,48 @@ Writes: gs://osp-raw-events-<env>/gharchive/year=YYYY/month=MM/day=DD/hour=HH.pa
 
 Spec: docs/data_contract.md §3 (upstream) and §4.1 (raw schema). The fetch,
 Great Expectations validation, and Parquet write steps land in later PRs
-under roadmap M3; this module currently holds only the pure URL helper
-migrated from the D1 walking-skeleton module.
+under roadmap M3.
 """
 
+import gzip
+import json
 import re
+from typing import Any
+
+# pyarrow ships no py.typed marker; stubs live in a separate third-party
+# package we chose not to add.
+import pyarrow as pa  # type: ignore[import-untyped]
 
 _PROJECT_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{2})")
+
+# BigQuery TIMESTAMP columns are UTC with microsecond precision.
+_UTC_US = pa.timestamp("us", tz="UTC")
+
+
+# RAW_SCHEMA is the BigQuery-facing schema for raw_gharchive_events
+# (data_contract.md §4.1). REQUIRED (``nullable=False``) matches the
+# contract's non-nullable columns; the load job rejects nulls there
+# (DECISIONS §6, fail-fast). ``payload`` is contract type JSON but pyarrow
+# has no first-class JSON dtype; we use STRING, which BigQuery's Parquet
+# loader accepts into a JSON destination column.
+RAW_SCHEMA: pa.Schema = pa.schema(
+    [
+        pa.field("event_id", pa.string(), nullable=False),
+        pa.field("event_type", pa.string(), nullable=False),
+        pa.field("actor_id", pa.int64(), nullable=False),
+        pa.field("actor_login", pa.string(), nullable=True),
+        pa.field("repo_id", pa.int64(), nullable=False),
+        pa.field("repo_name", pa.string(), nullable=True),
+        pa.field("org_id", pa.int64(), nullable=True),
+        pa.field("org_login", pa.string(), nullable=True),
+        pa.field("is_public", pa.bool_(), nullable=False),
+        pa.field("payload", pa.string(), nullable=True),
+        pa.field("created_at", _UTC_US, nullable=False),
+        pa.field("event_hour", _UTC_US, nullable=False),
+        pa.field("ingest_run_id", pa.string(), nullable=False),
+        pa.field("ingested_at", _UTC_US, nullable=False),
+    ]
+)
 
 
 def gharchive_hour_url(hour: str) -> str:
@@ -24,3 +59,30 @@ def gharchive_hour_url(hour: str) -> str:
     if match is None or int(match.group(2)) > 23:
         raise ValueError(f"not a YYYY-MM-DD-HH hour: {hour!r}")
     return f"https://data.gharchive.org/{match.group(1)}-{int(match.group(2))}.json.gz"
+
+
+def parse_ndjson_gz(data: bytes) -> list[dict[str, Any]]:
+    """Decompress gzipped line-delimited JSON and return one dict per event.
+
+    Each line of the decompressed body is one GH Archive event
+    (data_contract.md §3.1). No transformation: returned dicts carry
+    whatever keys GH Archive sent, verbatim. Shape-checking happens later,
+    in the Great Expectations suite (FM-06, FM-09, FM-12).
+
+    Raises on non-gzip input (``gzip.BadGzipFile``), invalid UTF-8
+    (``UnicodeDecodeError``), malformed JSON (``json.JSONDecodeError``), or
+    a line that decodes to a non-object (``ValueError``). Fail-fast,
+    DECISIONS §6.
+    """
+    text = gzip.decompress(data).decode("utf-8")
+    events: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        if not line:
+            continue
+        parsed = json.loads(line)
+        if not isinstance(parsed, dict):
+            raise ValueError(
+                f"expected a JSON object per line, got {type(parsed).__name__}"
+            )
+        events.append(parsed)
+    return events
