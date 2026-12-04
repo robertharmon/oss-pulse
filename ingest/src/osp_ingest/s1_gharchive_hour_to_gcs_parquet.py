@@ -1,6 +1,12 @@
-"""Walking-skeleton module (backlog D1): proves lint, type check and tests run.
+"""Stage 1 — Fetch one GH Archive hour, validate it, write Zstandard Parquet to GCS.
 
-Replaced by the real ingest stages in roadmap M3.
+Reads:  https://data.gharchive.org/<YYYY-MM-DD-H>.json.gz (unpadded hour).
+Writes: gs://osp-raw-events-<env>/gharchive/year=YYYY/month=MM/day=DD/hour=HH.parquet
+
+Spec: docs/data_contract.md §3 (upstream) and §4.1 (raw schema). The fetch,
+Great Expectations validation, and Parquet write steps land in later PRs
+under roadmap M3; this module currently holds only the pure URL helper
+migrated from the D1 walking-skeleton module.
 """
 
 import re
