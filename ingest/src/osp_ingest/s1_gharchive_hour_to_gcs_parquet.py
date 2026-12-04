@@ -17,11 +17,12 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
+import google.cloud.storage as storage
+
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
 import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
-from google.cloud import storage  # type: ignore[import-untyped]
 
 _PROJECT_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{2})")
 
