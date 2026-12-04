@@ -12,8 +12,9 @@ import gzip
 import json
 import re
 import time
+import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
@@ -461,4 +462,76 @@ def ingest_hour(
         (404), or ``outcome="failed"`` with the right ``failure_mode``
         ID on any other ``IngestError``.
     """
-    raise NotImplementedError
+    ingest_run_id = str(uuid.uuid4())
+    started_at = datetime.now(UTC)
+    match = _PROJECT_HOUR.fullmatch(hour)
+    if match is None or int(match.group(2)) > 23:
+        raise ValueError(f"not a YYYY-MM-DD-HH hour: {hour!r}")
+    yyyy, mm, dd = match.group(1).split("-")
+    expected_hour = datetime(
+        int(yyyy), int(mm), int(dd), int(match.group(2)), tzinfo=UTC
+    )
+
+    def _result(
+        outcome: Outcome,
+        *,
+        failure_mode: str | None = None,
+        bytes_downloaded: int | None = None,
+        lines_read: int | None = None,
+        parquet_rows: int | None = None,
+        gcs_uri: str | None = None,
+        error_message: str | None = None,
+    ) -> IngestResult:
+        return IngestResult(
+            hour=hour,
+            expected_hour=expected_hour,
+            ingest_run_id=ingest_run_id,
+            trigger=trigger,
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+            outcome=outcome,
+            failure_mode=failure_mode,
+            bytes_downloaded=bytes_downloaded,
+            lines_read=lines_read,
+            parquet_rows=parquet_rows,
+            gcs_uri=gcs_uri,
+            error_message=error_message,
+        )
+
+    try:
+        body = fetch_hour(hour)
+        events = parse_ndjson_gz(body)
+        validate_batch(events, expected_hour=expected_hour)
+        table = events_to_arrow_table(
+            events, ingest_run_id=ingest_run_id, ingested_at=started_at
+        )
+        parquet_bytes = table_to_parquet_bytes(table)
+        blob_path = gcs_blob_path_for_hour(hour)
+        gcs_uri = upload_parquet(gcs_client, bucket_name, blob_path, parquet_bytes)
+    except MissingHourError as exc:
+        return _result("missing", failure_mode="FM-01", error_message=str(exc))
+    except IngestError as exc:
+        return _result(
+            "failed",
+            failure_mode=_FAILURE_MODE_BY_EXCEPTION.get(type(exc), "FM-18"),
+            error_message=str(exc),
+        )
+
+    return _result(
+        "success",
+        bytes_downloaded=len(body),
+        lines_read=len(events),
+        parquet_rows=table.num_rows,
+        gcs_uri=gcs_uri,
+    )
+
+
+_FAILURE_MODE_BY_EXCEPTION: dict[type[IngestError], str] = {
+    MissingHourError: "FM-01",
+    TransientFetchError: "FM-03",
+    TruncatedDownloadError: "FM-04",
+    EmptyFileError: "FM-05",
+    MissingRequiredFieldError: "FM-06",
+    OutOfHourEventError: "FM-09",
+    BatchQualityError: "FM-12",
+}
