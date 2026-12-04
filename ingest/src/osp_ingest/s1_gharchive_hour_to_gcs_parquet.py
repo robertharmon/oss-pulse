@@ -11,8 +11,11 @@ under roadmap M3.
 import gzip
 import json
 import re
+import time
 from datetime import datetime
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
 
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
@@ -219,4 +222,44 @@ def fetch_hour(
         ``EmptyFileError`` — the response body has length zero (FM-05);
         not retried.
     """
-    raise NotImplementedError
+    url = gharchive_hour_url(hour)
+    last_err: Exception | None = None
+    last_was_truncation = False
+    for attempt in range(1, max_retries + 1):
+        try:
+            with urlopen(url, timeout=timeout) as resp:  # noqa: S310 - fixed HTTPS URL
+                body: bytes = resp.read()
+            if len(body) == 0:
+                raise EmptyFileError(f"GH Archive returned a zero-byte body for {hour}")
+            expected = resp.headers.get("Content-Length")
+            if expected is not None and len(body) != int(expected):
+                last_was_truncation = True
+                last_err = None
+            else:
+                return body
+        except HTTPError as exc:
+            if exc.code == 404:
+                raise MissingHourError(f"GH Archive 404 for {hour} at {url}") from exc
+            if not (500 <= exc.code < 600):
+                # Unexpected non-404 4xx (e.g. 403, 410, 418). Surfaces on
+                # the first attempt since retrying client-side errors can't
+                # help; keeping it in TransientFetchError for now because a
+                # dedicated class would be premature until we see one in
+                # the wild (contract §3.3 only names 5xx explicitly).
+                raise TransientFetchError(
+                    f"GH Archive {exc.code} for {hour} at {url}"
+                ) from exc
+            last_err = exc
+            last_was_truncation = False
+        except (URLError, TimeoutError, OSError) as exc:
+            last_err = exc
+            last_was_truncation = False
+        if attempt < max_retries:
+            time.sleep(2 ** (attempt - 1))
+    if last_was_truncation:
+        raise TruncatedDownloadError(
+            f"truncated download for {hour} after {max_retries} attempts"
+        )
+    raise TransientFetchError(
+        f"GH Archive failing after {max_retries} attempts for {hour}"
+    ) from last_err
