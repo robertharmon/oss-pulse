@@ -25,6 +25,7 @@ from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
     gcs_blob_path_for_hour,
     parse_ndjson_gz,
     table_to_parquet_bytes,
+    upload_parquet,
 )
 
 # -----------------------------------------------------------------------------
@@ -602,3 +603,123 @@ def test_fetch_hour_unexpected_4xx_not_retried(
     with pytest.raises(TransientFetchError):
         fetch_hour(_HOUR, max_retries=3)
     assert len(calls) == 1
+
+
+# -----------------------------------------------------------------------------
+# upload_parquet — architecture.md §2 and access_matrix.md §4
+# -----------------------------------------------------------------------------
+
+import dataclasses  # noqa: E402
+
+from google.api_core.exceptions import ServiceUnavailable  # noqa: E402
+
+_BUCKET = "osp-raw-events-dev"
+_BLOB_PATH = "gharchive/year=2026/month=10/day=05/hour=14.parquet"
+
+
+@dataclasses.dataclass
+class _FakeBlob:
+    name: str
+    bucket_name: str
+    content_type: str | None = None
+    data: bytes | None = None
+    _raise_on_upload: BaseException | None = None
+
+    def upload_from_string(self, data: bytes, content_type: str | None = None) -> None:
+        if self._raise_on_upload is not None:
+            raise self._raise_on_upload
+        self.data = data
+        self.content_type = content_type
+
+
+@dataclasses.dataclass
+class _FakeBucket:
+    name: str
+    blobs: dict[str, _FakeBlob] = dataclasses.field(default_factory=dict)
+    _raise_on_upload: BaseException | None = None
+
+    def blob(self, path: str) -> _FakeBlob:
+        # Mirror GCS semantics: `bucket.blob(path)` returns a reference; a
+        # fresh upload at the same path overwrites the stored blob.
+        b = _FakeBlob(
+            name=path,
+            bucket_name=self.name,
+            _raise_on_upload=self._raise_on_upload,
+        )
+        self.blobs[path] = b
+        return b
+
+
+@dataclasses.dataclass
+class _FakeClient:
+    buckets: dict[str, _FakeBucket] = dataclasses.field(default_factory=dict)
+    raise_on_upload: BaseException | None = None
+
+    def bucket(self, name: str) -> _FakeBucket:
+        if name not in self.buckets:
+            self.buckets[name] = _FakeBucket(
+                name=name, _raise_on_upload=self.raise_on_upload
+            )
+        return self.buckets[name]
+
+
+def test_upload_parquet_returns_gs_uri() -> None:
+    client = _FakeClient()
+    uri = upload_parquet(client, _BUCKET, _BLOB_PATH, b"payload-bytes")
+    assert uri == f"gs://{_BUCKET}/{_BLOB_PATH}"
+
+
+def test_upload_parquet_writes_data_and_content_type() -> None:
+    client = _FakeClient()
+    data = b"some-parquet-bytes"
+    upload_parquet(client, _BUCKET, _BLOB_PATH, data)
+
+    # Exactly one bucket, with the right name.
+    assert list(client.buckets.keys()) == [_BUCKET]
+    bucket = client.buckets[_BUCKET]
+    # Exactly one blob, at the right path.
+    assert list(bucket.blobs.keys()) == [_BLOB_PATH]
+    blob = bucket.blobs[_BLOB_PATH]
+    assert blob.data == data
+    assert blob.content_type == "application/vnd.apache.parquet"
+
+
+def test_upload_parquet_roundtrips_real_parquet_bytes() -> None:
+    # Reuse the real-table fixtures from the earlier test blocks.
+    table = events_to_arrow_table(
+        [_EVENT_WITH_ORG, _EVENT_WITHOUT_ORG], _INGEST_RUN_ID, _INGESTED_AT
+    )
+    blob_bytes = table_to_parquet_bytes(table)
+
+    client = _FakeClient()
+    upload_parquet(client, _BUCKET, _BLOB_PATH, blob_bytes)
+    stored = client.buckets[_BUCKET].blobs[_BLOB_PATH].data
+    assert stored == blob_bytes  # bytes passed through unchanged.
+
+    # And they still deserialize to the original table.
+    assert stored is not None
+    read_back = pq.read_table(pa.BufferReader(stored))
+    assert read_back.equals(table)
+
+
+def test_upload_parquet_overwrites_on_second_call() -> None:
+    client = _FakeClient()
+    upload_parquet(client, _BUCKET, _BLOB_PATH, b"first")
+    upload_parquet(client, _BUCKET, _BLOB_PATH, b"second")
+    bucket = client.buckets[_BUCKET]
+    assert list(bucket.blobs.keys()) == [_BLOB_PATH]
+    assert bucket.blobs[_BLOB_PATH].data == b"second"
+
+
+def test_upload_parquet_propagates_gcs_errors() -> None:
+    # A GoogleAPICallError-derived exception the client could raise.
+    client = _FakeClient(raise_on_upload=ServiceUnavailable("simulated"))  # type: ignore[no-untyped-call]
+    with pytest.raises(ServiceUnavailable):
+        upload_parquet(client, _BUCKET, _BLOB_PATH, b"payload")
+
+
+def test_upload_parquet_accepts_empty_data() -> None:
+    client = _FakeClient()
+    uri = upload_parquet(client, _BUCKET, _BLOB_PATH, b"")
+    assert uri == f"gs://{_BUCKET}/{_BLOB_PATH}"
+    assert client.buckets[_BUCKET].blobs[_BLOB_PATH].data == b""
