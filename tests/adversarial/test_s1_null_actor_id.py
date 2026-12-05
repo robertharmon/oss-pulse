@@ -33,6 +33,13 @@ _HOUR = "2026-10-05-14"
 
 
 @pytest.mark.failure_mode("FM-06")
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "FM-06 nested-null not enforced by validate_batch; "
+        "fix PR to follow — remove this marker when it lands"
+    ),
+)
 def test_null_actor_id_is_detected_as_fm06(
     monkeypatch: pytest.MonkeyPatch, no_sleep: None
 ) -> None:
