@@ -83,6 +83,54 @@ nullable pyarrow schema is safe as long as the destination is `REQUIRED`;
 any NULL that slips through crashes the hour at the load job, not silently
 into the warehouse.
 
+### 2.2 Ingest runtime and memory, local (2026-12-04)
+
+Run against live GH Archive hour `2026-12-04-21` via
+`scripts/dev_spike_ingest_hour_local.py` on the author's Windows laptop
+(the agent machine; home residential connection, not Cloud Run). This
+is a lower-bound reference for §9 item 5 — the Cloud Run number
+replaces it at the cutover.
+
+| Quantity | Value |
+|---|---|
+| Hour | `2026-12-04-21` (`https://data.gharchive.org/2026-12-04-21.json.gz`) |
+| Gzipped size | 3,181,119 B (3.03 MiB) |
+| Events in the hour | 2,900 |
+| Parquet bytes (Zstandard) | 3,184,253 B (3.04 MiB) |
+| Parquet rows | 2,900 (= lines parsed; R-01 holds) |
+| Peak Python allocator | 130.4 MiB |
+| Wall time, two runs | 2.51s, 2.29s |
+
+Per-stage wall time (from the first run; second-run deltas in
+parentheses):
+
+| Stage | Seconds | Share |
+|---|---|---|
+| fetch (HTTPS GET) | 0.432 (0.327) | 17% |
+| parse (gunzip + JSON × 2,900) | 0.432 (0.435) | 17% |
+| validate (Great Expectations, 8 expectations) | 1.106 (1.006) | **44%** |
+| transform (events → `pa.Table`, RAW_SCHEMA) | 0.469 (0.497) | 19% |
+| serialize (Zstandard Parquet to bytes) | 0.048 (0.028) | 2% |
+| total | 2.507 (2.293) | — |
+
+Headline findings:
+
+- **One hour fits well inside the planned Cloud Run limits** (1 vCPU,
+  1 GiB RAM per ADR 0003 §1): 130 MiB peak, under 3 s wall. Cloud Run
+  will add image-pull / cold-start on the first run of the day; measured
+  at cutover.
+- **Great Expectations is the heaviest step (~44% of total).** ADR 0001
+  and roadmap M3 §4.1 chose GE for portfolio reasons knowing hand-rolled
+  checks would be lighter; this is the measured cost of that choice.
+- **Event volume continues to drift down** — 2,900 events in this hour,
+  below the contract's November band (3,000) and well below the
+  October-high band (~6,500). Storage estimates in §2 remain
+  conservative.
+- **Parquet barely compresses the payload** — output is 0.99× the
+  gzipped source, consistent with the Nov measurement in §2. The
+  `payload` JSON column dominates; Zstandard can't improve much on
+  already-compressed JSON.
+
 **§9 item 2 — `dbt build --empty` billing (partial).** Run via
 `scripts/dev_spike_dbt_empty_billing.py` against the walking-skeleton
 `hello_world` model. Result: `bytes_billed = 0`, `bytes_processed = 0`.
@@ -415,7 +463,8 @@ below; the follow-up PRs apply them to those docs.
   pyarrow field against a `REQUIRED` column (so §8.3's ingest schema is
   tested).~~ **Done 2026-12-03, see §2.1.** Both preconditions confirmed.
 - Ingest runtime and memory for one hour on Cloud Run, and the dbt build
-  time (sets the §4.4 timeouts).
+  time (sets the §4.4 timeouts). **Local lower bound recorded
+  2026-12-04, see §2.2.** Cloud Run number waits for the cutover.
 - Buildpack image sizes for ingest and dbt.
 
 Each result updates §2–§6 with a change-log row.
@@ -449,3 +498,4 @@ if:
 | 2026-11-18 | ADR 0003 applied: jobs free tier (§3); Scheduler timeout rule moot (§4.4); `stg_events` is a view and the backfill twin (§5.1); §5.3 rewritten. |
 | 2026-12-03 | §2.1 added: dev-spike results for §9 item 4. BigQuery loads Zstandard Parquet (confirmed) and rejects NULLs into a REQUIRED column (confirmed, `400 Required field n cannot be null`). §9 item 4 struck through as done. |
 | 2026-12-03 | §2.1 extended: dev-spike partial result for §9 item 2. `dbt build --empty` on the scalar-only `hello_world` billed 0 bytes. The 10 MB-minimum question for real-source models is deferred to M3 (needs ingest's raw tables). |
+| 2026-12-04 | §2.2 added: local ingest runtime and memory for one hour (`2026-12-04-21`). 130 MiB peak, 2.3–2.5 s wall; GE is 44% of total. Partial satisfaction of §9 item 5; Cloud Run number waits for the cutover. |

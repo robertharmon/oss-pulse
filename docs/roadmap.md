@@ -192,9 +192,11 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
     leaves the table unchanged;
   - load and query jobs carry the `component` label (cost model §10);
   - the local runtime and memory for one hour are recorded.
-- [ ] **Great Expectations, in ingest** (§4.1). The suite *is* ingest's
+- [x] **Great Expectations, in ingest** (§4.1). The suite *is* ingest's
   batch validation: one implementation, not a second copy of the same
-  rules. Each expectation maps to a failure-mode ID.
+  rules. Each expectation maps to a failure-mode ID. Landed in PR #75:
+  three expectations covering FM-06, FM-09, FM-12, each raising a
+  dedicated `BatchValidationError` subclass.
 - [ ] **`raw_ingest_audit` and the missing-hour rule.** The first and
   second 404s log `WARNING`, the third logs `ERROR` (RUNBOOK §3.2). Line
   count = rows loaded, from load-job statistics.
@@ -379,3 +381,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-01 | M2 B11 scope: verifiers whose target files don't exist yet moved to the milestones where those files land. M4 gets contract ↔ `schema.yml`, `full_refresh: false` and `dbt build --empty`; M5 gets access matrix ↔ Terraform, retention/soft-delete/cleanup-policy and dev-dataset-expiration scanners. M2 B11 now covers only the required-check drills on checks already in CI. |
 | 2026-12-03 | M2 B11 required-check drills done for all five M2 verifiers: workflow-policy, failure-mode-coverage, doc-commands, commit-paths and red-proof. Each drill PR planted a bad input, saw its CI job go red, had its check added to the `protect-build-agentic` ruleset as required, confirmed the merge button was blocked, then was closed unmerged. |
 | 2026-12-03 | `.claude/settings.json` deny rules added (M2 B11 tail). Broadened from ADR 0002 §2's original list (`gcloud billing`/`iam`/`projects`) to ADR 0004's full agent-hard-limit scope: all `gcloud`, `bq`, `terraform`, `git push`, `gh pr merge`, `gh pr close`, both Bash and PowerShell variants. Defense-in-depth on top of ADR 0004's no-GCP-credential-on-agent-machine posture. |
+| 2026-12-04 | M3 Great Expectations bullet ticked (`[x]`) after PR #75's `validate_batch`. M3 s1+s2 bullet's "local runtime and memory" sub-bullet satisfied for s1 locally in cost_model §2.2 (hour `2026-12-04-21`: 130 MiB peak, 2.3–2.5 s wall; GE is 44% of total). The sub-bullet's Cloud Run number still waits for the cutover, and s2 still waits for dev BigQuery, so the top-level `[ ]` stays. |
