@@ -191,14 +191,28 @@ def ingest_hour(hour, *, gcs_client, bucket_name, trigger="schedule") -> IngestR
         body = fetch_hour(hour)
         events = parse_ndjson_gz(body)
         validate_batch(events, expected_hour=expected_hour)
-        table = events_to_arrow_table(events, ingest_run_id=run_id, ingested_at=started_at)
+        table = events_to_arrow_table(
+            events, ingest_run_id=run_id, ingested_at=started_at
+        )
         parquet_bytes = table_to_parquet_bytes(table)
-        gcs_uri = upload_parquet(gcs_client, bucket_name, gcs_blob_path_for_hour(hour), parquet_bytes)
+        gcs_uri = upload_parquet(
+            gcs_client, bucket_name, gcs_blob_path_for_hour(hour), parquet_bytes
+        )
     except MissingHourError as exc:
         return _result("missing", failure_mode="FM-01", error_message=str(exc))
     except IngestError as exc:
-        return _result("failed", failure_mode=_FAILURE_MODE_BY_EXCEPTION.get(type(exc), "FM-18"), error_message=str(exc))
-    return _result("success", bytes_downloaded=len(body), lines_read=len(events), parquet_rows=table.num_rows, gcs_uri=gcs_uri)
+        return _result(
+            "failed",
+            failure_mode=_FAILURE_MODE_BY_EXCEPTION.get(type(exc), "FM-18"),
+            error_message=str(exc),
+        )
+    return _result(
+        "success",
+        bytes_downloaded=len(body),
+        lines_read=len(events),
+        parquet_rows=table.num_rows,
+        gcs_uri=gcs_uri,
+    )
 ```
 
 **Design decision pinned by the tests:** `started_at` is reused as `ingested_at` on every row of the batch — one consistent ingest timestamp per attempt. The round-trip test asserts the Parquet bytes the fake GCS blob captures equal `events_to_arrow_table(parsed_events, ingest_run_id=result.ingest_run_id, ingested_at=result.started_at)`. This pins the choice for later PRs (audit-row writer, in particular) too.
