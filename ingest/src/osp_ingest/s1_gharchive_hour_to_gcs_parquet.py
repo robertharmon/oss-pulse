@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import google.cloud.storage as storage
 import great_expectations as gx
@@ -29,6 +29,10 @@ import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 _PROJECT_HOUR = re.compile(r"(\d{4}-\d{2}-\d{2})-(\d{2})")
+
+# GH Archive 403s urllib's default UA; we identify ourselves honestly
+# instead of spoofing a browser.
+_USER_AGENT = "oss-pulse/1.0 (+https://github.com/robertharmon/oss-pulse)"
 
 # BigQuery TIMESTAMP columns are UTC with microsecond precision.
 _UTC_US = pa.timestamp("us", tz="UTC")
@@ -231,9 +235,10 @@ def fetch_hour(
     url = gharchive_hour_url(hour)
     last_err: Exception | None = None
     last_was_truncation = False
+    request = Request(url, headers={"User-Agent": _USER_AGENT})  # noqa: S310 - fixed HTTPS URL
     for attempt in range(1, max_retries + 1):
         try:
-            with urlopen(url, timeout=timeout) as resp:  # noqa: S310 - fixed HTTPS URL
+            with urlopen(request, timeout=timeout) as resp:  # noqa: S310 - fixed HTTPS URL
                 body: bytes = resp.read()
             if len(body) == 0:
                 raise EmptyFileError(f"GH Archive returned a zero-byte body for {hour}")
