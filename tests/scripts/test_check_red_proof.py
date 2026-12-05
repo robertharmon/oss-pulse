@@ -367,3 +367,41 @@ def test_reads_a_junit_report_that_pytest_really_wrote(tmp_path: Path) -> None:
     assert len(problems) == len(not_red)
     for name, problem in zip(not_red, problems, strict=True):
         assert name in problem
+
+
+# ---------------------------------------------------------------------------
+# tests/adversarial/ exemption (ways_of_working.md §4)
+# ---------------------------------------------------------------------------
+
+
+def test_find_stubs_commit_ignores_adversarial_only_commit() -> None:
+    # A commit touching only tests/adversarial/ shouldn't be treated as a
+    # stubs-proving commit; the subsequent real-test commit should be
+    # picked instead.
+    commits: list[tuple[str, str, list[str]]] = [
+        ("sha1", "parent1", ["tests/adversarial/test_s1_x.py"]),
+        ("sha2", "parent2", ["tests/ingest/test_real.py"]),
+    ]
+    assert find_stubs_commit(commits) == "parent2"
+
+
+def test_find_stubs_commit_all_adversarial_returns_none() -> None:
+    commits: list[tuple[str, str, list[str]]] = [
+        ("sha1", "parent1", ["tests/adversarial/test_s1_x.py"]),
+    ]
+    assert find_stubs_commit(commits) is None
+
+
+def test_exemption_function_exists_and_filters_adversarial() -> None:
+    # Imported inside the function so collection succeeds on a base
+    # revision that doesn't yet export `_is_proof_relevant`; the assertion
+    # below then fails cleanly on an AssertionError.
+    import importlib
+
+    module = importlib.import_module("scripts.check_red_proof")
+    func = getattr(module, "_is_proof_relevant", None)
+    assert func is not None, "_is_proof_relevant should be exported"
+    assert func("tests/ingest/test_x.py") is True
+    assert func("tests/adversarial/test_s1_x.py") is False
+    assert func("tests/adversarial/subdir/test_x.py") is False
+    assert func("ingest/src/foo.py") is False
