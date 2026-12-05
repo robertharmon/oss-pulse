@@ -1,6 +1,6 @@
 # Decision Log
 
-> **10 sessions**, most recent 2026-12-03. A session-indexed history of
+> **11 sessions**, most recent 2026-12-05. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -19,6 +19,7 @@
 | 08 | 2026-11-30 | [ADR 0004 Cascade, Lock-Hook Live Check, and Author Setup §1.4 Close](Session08_20261130_adr0004_cascade_part1_close.md) | Foundation & Governance / Infrastructure & Cloud |
 | 09 | 2026-12-01 | [Author Setup Part 2 and ADR 0005 (Personal Google Account)](Session09_20261201_part_2_dev_project_adr0005.md) | Foundation & Governance / Infrastructure & Cloud |
 | 10 | 2026-12-03 | [M2 Close-Out: B11 Drills, D2 dbt Hello World, Dev Spike, Deny Rules](Session10_20261203_m2_closeout_drills_d2_devspike.md) | Foundation & Governance / Infrastructure & Cloud / Analytics & Modeling |
+| 11 | 2026-12-05 | [M3 s1 Built-Out, Red-Team Round, and the FM-06 Fix](Session11_20261205_m3_s1_buildout_red_team_fm06.md) | Data Ingestion / Foundation & Governance / Infrastructure & Cloud |
 
 ---
 
@@ -182,6 +183,24 @@ CLAUDE.md, ADRs, session docs.
   `test`, a subtle convention that caught drill #59 on first try. No
   ELI5 topics came up; no Quiz 10.
 
+- **S11** `current` — Does red-proof work on the red-team round's
+  adversarial tests, and how should the mismatch resolve?
+  It doesn't, by design. Red-proof (ADR 0002 §5) implements the
+  stub→red→green TDD flow; adversarial tests (ways_of_working §4) land
+  against existing production code with no stubs commit, so red-proof
+  either finds them "passing against the stubs commit" or fails on
+  collection. PR #80 exempts `tests/adversarial/` from both red-proof
+  filter points (`test_files` in `main()` and the "candidate stubs
+  commit" check in `find_stubs_commit`), via a new `_is_proof_relevant()`
+  helper. The code change required ways_of_working §5 author approval
+  (auto-mode classifier correctly flagged it as "Undermining Oversight"
+  — the classifier is doing its job); approved in-session with an
+  ADR 0002 §5 paragraph added in the same PR explaining why the
+  exemption is narrow (lock-hook-scoped writes to `tests/adversarial/`,
+  `commit-paths` and `failure-mode-coverage` still apply there in full).
+  The red-team round's own tests are the first users; the
+  stub→red→green loop for every other test path is unchanged.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -281,6 +300,17 @@ state.
   proportionally cheaper than naive estimates. Items 1, 3, 5 roll into
   M3 (need real raw data); item 6 at M7.
 
+- **S11** `bug-fix` — Why did Session 09's kill-switch deploy need a
+  by-hand grant on first use?
+  PR #68 added `roles/serviceusage.serviceUsageConsumer` to
+  `killswitch/deploy.sh` and the matching rows in `docs/access_matrix.md`
+  §4.1 and §4.2; the "three grants" confirmation bullet now reads four.
+  Eventarc Pub/Sub trigger validation at deploy time needs the trigger
+  SA to consume services on the project — without the grant, the first
+  `gcloud functions deploy` 403s on the Eventarc trigger (not on the
+  Function itself), which is what Session 09 hit. Grant is idempotent
+  on re-deploy; closes the OPEN_LOOPS carryover.
+
 ## Subsystem: Data Ingestion
 
 Fetchers, raw landing, Parquet schema, retries, backfill.
@@ -293,6 +323,27 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   `stg_events` as a view, at most 4 eligible catch-up days per build, a
   day eligible only once all its hours have ended, and ingest refusing
   any load that would expire on arrival. 35 days at the cutover.
+
+- **S11** `current` — Can s1 be built end-to-end without the dev project,
+  and does it hold up under adversarial inputs?
+  Yes to both. Twelve ingest-side PRs built s1 as a stub→red→green arc
+  (#69 warm-up; #70–#76 the seven building blocks: schema+parse,
+  transform, path+Parquet-bytes, fetch, upload, GE validation,
+  `ingest_hour` orchestrator; #77 User-Agent fix; #78 local
+  measurement). Live measurement against GH Archive hour 2026-12-04-21:
+  2,900 events, 130 MiB Python peak, 2.3–2.5 s wall per hour (GE is 44%
+  of total). PR #77 fixed a production bug surfaced by the measurement:
+  GH Archive's CDN 403s urllib's default User-Agent, so Cloud Run would
+  have hit the same. The end-of-milestone red-team round (#79) tried 6
+  attacks on s1; 5 no-break, 1 genuine finding — `validate_batch`
+  skipped nested REQUIRED paths (`actor.id`, `repo.id`) and let
+  `outcome="success"` ride into a file BigQuery would reject. PR #81
+  fixed it by iterating `_NESTED_REQUIRED_PATHS` in Python after the GE
+  top-level sweep; the adversarial xfail flipped to pass and its marker
+  came off in the same PR. Coverage baseline shrunk from 32 to 20 IDs.
+  s2, `raw_ingest_audit` writer, and the hour-loop retry are deferred —
+  they need dev BigQuery (s2 + audit) or the Cloud Run deploy
+  (hour-loop); all three are mechanical follow-ups now that s1 exists.
 
 ## Subsystem: Analytics & Modeling
 
@@ -337,50 +388,59 @@ Scheduling, retries, alerting, dashboards, consumer layer.
 
 ## Current Outlook
 
-**Where we are:** M1 is done (`m1-done`). **M2 is effectively closed**
-after **S10**: all five M2 B11 verifiers are now required status checks
-on `protect-build-agentic`; D2's dbt walking skeleton builds green
-against dev BigQuery via WIF; the tractable half of the cost-model §9
-dev spike is measured; and the ADR 0002 §2 deny rules are in place,
-broadened to ADR 0004's full agent-hard-limit scope. The remaining M2-
-labeled items are correctly deferred: B11 verifiers whose target files
-don't exist yet (M4/M5), dev-spike measurements that need real raw data
-(roll into M3), and Cloud Run image sizes (M7). Dev GCP project
-`oss-pulse-dev-2026` from S09 is unchanged (same billing cap, same
-quota, same kill switch, same WIF).
+**Where we are:** M1 done (`m1-done`), M2 closed after **S10**. **M3's
+s1 stage is now code-complete in-process** after **S11**: fetch, parse,
+validate, transform, Parquet-bytes, upload, and `ingest_hour`
+orchestrator all land on `build/agentic`, with 293 tests passing (0
+xfailed), live measurement recorded (130 MiB peak, 2.3–2.5 s wall
+against a real GH Archive hour), and an end-of-milestone red-team
+round completed. The one bug the round found (FM-06 nested-null in
+`actor.id` / `repo.id`) is fixed. s1 doesn't deploy yet — s2, the
+`raw_ingest_audit` writer, and the hour-loop retry at the Cloud Run
+entrypoint all need either dev BigQuery (s2 + audit) or the cutover
+(Cloud Run entry). The red-team round also surfaced a verifier
+mismatch: red-proof (TDD-flow) can't apply to adversarial tests
+(post-hoc regressions); exempted in PR #80 with an ADR 0002 §5
+amendment. Coverage baseline has shrunk from 32 IDs to 20.
 - `main` is still at `baseline-pre-agentic`.
-- `build/agentic` carries the twelve S10 PRs (#55–#66) on top of the
-  S09 PRs, the ADR 0004 cascade, the toolchain, 13 CI jobs (the new
-  `dbt-build-dev` plus the twelve pre-S10), the B11 verifiers (now with
-  five made required), the agent definitions, the lock hook, the
-  kill-switch code, and ADR 0003 applied across the docs.
+- `build/agentic` carries fourteen S11 PRs (#68–#81) on top of S10's
+  state. Dev GCP project `oss-pulse-dev-2026` unchanged from S09/S10.
 - **Dev cloud resources exist** in `oss-pulse-dev-2026`: all S09
-  resources plus the `osp_analytics_dev` dataset (dbt auto-created in
-  S10's D2 first run) and the `hello_world` table (`select 1 as n`),
-  rebuilt on every `dbt-build-dev` run. No prod resources yet.
+  resources plus the `osp_analytics_dev` dataset and the `hello_world`
+  table (S10). No new resources from S11 (its PRs are all in-process
+  Python + docs). No prod resources yet.
 
 **What's open:**
-- **M3 ingest** is unblocked and now the active work.
-  `s1_gharchive_hour_to_gcs_parquet` and
-  `s2_gharchive_gcs_parquet_to_bq_raw`, test-first, with
-  `raw_ingest_audit` and Great Expectations in-ingest per ADR 0003 §1.
-- **`killswitch/deploy.sh` code fix:** add the
-  `serviceusage.serviceUsageConsumer` grant so a cutover-day deploy
-  doesn't repeat Session 09's by-hand step (`OPEN_LOOPS.md`).
+- **s2 (`s2_gharchive_gcs_parquet_to_bq_raw`)** — BigQuery load from a
+  GCS Parquet blob with `WRITE_TRUNCATE` on the hour's partition,
+  reconciliation on `lines_read = parquet_rows = rows_loaded`, and the
+  `component` label on the load job. Needs dev BigQuery.
+- **`raw_ingest_audit` writer** — BQ load job from the `IngestResult`
+  dataclass S11 landed. Needs dev BigQuery.
+- **Hour-loop retry at the Cloud Run entry point** — contract §3.3's
+  "retry every hour from the last 24 with no success and fewer than 3
+  failed scheduled attempts since its last success." Needs the Cloud
+  Run entrypoint design; mockable before deploy.
 - **B11 remaining:** contract ↔ dbt diff, `full_refresh: false` scanner,
   and the real `dbt build --empty` required check (M4); access matrix ↔
   Terraform, retention/soft-delete/cleanup-policy scanner and
-  dev-dataset-expiration scanner (M5). Each lands with a drill PR and
-  then becomes a required status check, same pattern as S10.
+  dev-dataset-expiration scanner (M5). Pattern from S10 still applies.
 - **Dev-spike remainder:** item 1 (storage incl. time travel), item 3
   (JSON-column reads), item 5 (`insert_overwrite` incremental) and the
-  representative part of item 2 (real-FROM `dbt build --empty` billing)
-  all need M3's real raw data; item 6 (buildpack image sizes) at M7.
-- **`OPEN_LOOPS.md` CI status checks → `protect-main`:** author action.
-- **Quiz 07** still declined; no Quiz 09 or 10 (no ELI5 topics).
+  representative part of item 2 — all need M3's real raw data; item 6
+  (buildpack image sizes) at M7. **Item 5 (ingest runtime/memory) has
+  a local lower bound from S11**; the Cloud Run number waits for the
+  cutover.
+- **Author actions carried from S10:** `OPEN_LOOPS.md` CI status checks
+  → `protect-main`.
+- **Quiz 07** still declined; no Quiz 09–11 (no ELI5 topics in those
+  sessions).
 
-**What's next:** M3 ingest code (ADR 0003 shape), test-first. No further
-cloud setup is gating.
+**What's next:** s2 ingest when the dev project allows a BQ load job
+(either a one-off author permission-grant for the agent machine's
+identity, or once a CI job is wired up). Until then, adjacent
+mockable work: either begin s2 stubs with a fake BQ client, or move
+to M4 verifier scaffolding that doesn't need the target files yet.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
