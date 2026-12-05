@@ -885,6 +885,20 @@ def test_validate_batch_fm09_wins_over_fm06() -> None:
         validate_batch(events, expected_hour=_EXPECTED_HOUR)
 
 
+@pytest.mark.failure_mode("FM-06")
+@pytest.mark.parametrize("path", ["actor.id", "repo.id"])
+def test_validate_batch_detects_nested_required_null(path: str) -> None:
+    # Nested REQUIREDs per data_contract.md §4.1: `actor.id` and `repo.id`.
+    # A null child here would land as a null in a REQUIRED raw column
+    # (FM-06); validate_batch must catch it instead of letting it slip
+    # into pyarrow/BigQuery.
+    parent, child = path.split(".")
+    events = _five_valid_events()
+    events[2] = {**events[2], parent: {**events[2][parent], child: None}}
+    with pytest.raises(MissingRequiredFieldError, match=f"'?{path}'?"):
+        validate_batch(events, expected_hour=_EXPECTED_HOUR)
+
+
 # -----------------------------------------------------------------------------
 # ingest_hour — orchestrator; data_contract.md §3.3 + §4.5 and
 # architecture.md §4.2
