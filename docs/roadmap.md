@@ -200,7 +200,11 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
 - [ ] **`raw_ingest_audit` and the missing-hour rule.** The first and
   second 404s log `WARNING`, the third logs `ERROR` (RUNBOOK §3.2). Line
   count = rows loaded, from load-job statistics.
-- [ ] **Red-team round** (ways of working §4).
+- [x] **Red-team round** (ways of working §4). Ran against s1 on
+  2026-12-04; 6 attempts, 5 no-break, 1 genuine finding (FM-06
+  nested-null not enforced by `validate_batch`). Adversarial tests live
+  under `tests/adversarial/`; the one failing test is `xfail(strict=True)`
+  until its fix PR lands.
 
 **Needs the author:** the ADR, expected outputs, CODEOWNERS approvals.
 
@@ -382,3 +386,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-03 | M2 B11 required-check drills done for all five M2 verifiers: workflow-policy, failure-mode-coverage, doc-commands, commit-paths and red-proof. Each drill PR planted a bad input, saw its CI job go red, had its check added to the `protect-build-agentic` ruleset as required, confirmed the merge button was blocked, then was closed unmerged. |
 | 2026-12-03 | `.claude/settings.json` deny rules added (M2 B11 tail). Broadened from ADR 0002 §2's original list (`gcloud billing`/`iam`/`projects`) to ADR 0004's full agent-hard-limit scope: all `gcloud`, `bq`, `terraform`, `git push`, `gh pr merge`, `gh pr close`, both Bash and PowerShell variants. Defense-in-depth on top of ADR 0004's no-GCP-credential-on-agent-machine posture. |
 | 2026-12-04 | M3 Great Expectations bullet ticked (`[x]`) after PR #75's `validate_batch`. M3 s1+s2 bullet's "local runtime and memory" sub-bullet satisfied for s1 locally in cost_model §2.2 (hour `2026-12-04-21`: 130 MiB peak, 2.3–2.5 s wall; GE is 44% of total). The sub-bullet's Cloud Run number still waits for the cutover, and s2 still waits for dev BigQuery, so the top-level `[ ]` stays. |
+| 2026-12-04 | M3 red-team round ticked (`[x]`). 6 attempts on s1, 5 no-break, 1 genuine finding on FM-06 (nested-null in required sub-fields slips past `validate_batch`). Adversarial tests under `tests/adversarial/`; the breaking test is `xfail(strict=True)` and its fix PR will flip it to `xpass` and remove the marker. |
