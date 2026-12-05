@@ -401,6 +401,7 @@ def test_table_to_parquet_bytes_empty_table_round_trips() -> None:
 # -----------------------------------------------------------------------------
 
 from urllib.error import HTTPError, URLError  # noqa: E402
+from urllib.request import Request  # noqa: E402
 
 _HOUR = "2026-10-05-14"
 _URL = "https://data.gharchive.org/2026-10-05-14.json.gz"
@@ -609,6 +610,41 @@ def test_fetch_hour_unexpected_4xx_not_retried(
     with pytest.raises(TransientFetchError):
         fetch_hour(_HOUR, max_retries=3)
     assert len(calls) == 1
+
+
+# Regression: GH Archive returns 403 to urllib's default User-Agent
+# ("Python-urllib/3.11"). fetch_hour must identify the client with an
+# explicit User-Agent, which means passing a `Request` object to urlopen.
+def test_fetch_hour_sends_user_agent(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: None
+) -> None:
+    captured: list[Any] = []
+
+    def fake(url_or_req: Any, timeout: Any = None) -> _FakeResponse:
+        captured.append(url_or_req)
+        # A non-empty body so fetch_hour doesn't hit FM-05 or FM-04 and
+        # loop retrying before the assertion.
+        return _FakeResponse(b"some-gzipped-bytes")
+
+    monkeypatch.setattr(
+        "osp_ingest.s1_gharchive_hour_to_gcs_parquet.urlopen",
+        fake,
+        raising=False,
+    )
+
+    fetch_hour(_HOUR)
+
+    assert len(captured) == 1
+    req = captured[0]
+    assert isinstance(req, Request), (
+        f"fetch_hour must pass a urllib.request.Request so headers travel; "
+        f"got {type(req).__name__}"
+    )
+    ua = req.get_header("User-agent")  # urllib normalizes header names to Title-case
+    assert ua is not None, "fetch_hour must set a User-Agent header"
+    assert "oss-pulse" in ua.lower(), (
+        f"User-Agent should identify the project; got {ua!r}"
+    )
 
 
 # -----------------------------------------------------------------------------
