@@ -168,6 +168,15 @@ Built in milestone 2 and specified in the content-phase roadmap:
   code exists.
 - **Tests are frozen after that:** later commits in the PR can't touch
   them.
+- **Red-team rounds (ways_of_working.md §4) are exempt from the
+  red-proof check.** Adversarial tests land under `tests/adversarial/`
+  after a code milestone, as post-hoc regression tests against existing
+  production code — there's no stubs commit for them to prove red
+  against, so the red-proof check as written can't apply. The trust
+  model for adversarial tests comes from the red-team subagent's
+  charter (`.claude/agents/red-team.md`) and the lock hook scoping its
+  writes to `tests/adversarial/` only. `commit-paths` and
+  `failure-mode-coverage` still apply there in full.
 - **Seven verifier types:**
   - metamorphic tests,
   - reconciliation counts,

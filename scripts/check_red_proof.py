@@ -59,8 +59,22 @@ def changed_test_functions(base_source: str | None, head_source: str) -> set[str
     return {name for name, dump in head.items() if base.get(name) != dump}
 
 
+_ADVERSARIAL_PREFIX = "tests/adversarial/"
+
+
 def _is_python_test(path: str) -> bool:
     return is_test_path(path) and path.endswith(".py")
+
+
+def _is_proof_relevant(path: str) -> bool:
+    """A Python test that the red-proof check should prove red.
+
+    End-of-milestone adversarial tests under ``tests/adversarial/``
+    (ways_of_working.md §4 red-team round) land as post-hoc regression
+    tests, not stub→red→green TDD tests; they have no stubs commit to
+    prove red against, so they're exempt from this check.
+    """
+    return _is_python_test(path) and not path.startswith(_ADVERSARIAL_PREFIX)
 
 
 def find_stubs_commit(
@@ -73,7 +87,7 @@ def find_stubs_commit(
         if (
             paths
             and all(is_test_path(p) for p in paths)
-            and any(map(_is_python_test, paths))
+            and any(map(_is_proof_relevant, paths))
         ):
             return parent
     return None
@@ -163,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     ]
     changed = _git("diff", "--name-only", "--diff-filter=AM", base, head).split()
     test_files = [
-        p for p in changed if _is_python_test(p) and Path(p).name.startswith("test")
+        p for p in changed if _is_proof_relevant(p) and Path(p).name.startswith("test")
     ]
     targets = sorted(
         f"{path}::{name}"
