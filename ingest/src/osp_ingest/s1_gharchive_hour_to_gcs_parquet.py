@@ -306,6 +306,12 @@ def upload_parquet(
 
 
 _REQUIRED_FIELDS = ("id", "type", "created_at", "actor", "repo", "public", "payload")
+# Nested paths (``parent.child``) that are REQUIRED per data_contract.md
+# §4.1. The parent dict is covered by ``_REQUIRED_FIELDS``'s top-level
+# not-null check; here we also assert the child is non-null. GE doesn't
+# have a first-class nested-null expectation, so this runs in Python
+# after the top-level sweep.
+_NESTED_REQUIRED_PATHS = ("actor.id", "repo.id")
 _MAX_BATCH_ROWS = 30_000
 
 
@@ -395,6 +401,17 @@ def validate_batch(
             raise MissingRequiredFieldError(
                 f"required field {field!r} is null in some event"
             )
+
+    # FM-06 (nested): REQUIRED sub-fields inside otherwise-present parent
+    # dicts. GE's not-null expectation operates per column; nested keys
+    # need a Python pass over the parent column's values.
+    for path in _NESTED_REQUIRED_PATHS:
+        parent, child = path.split(".")
+        for value in df[parent]:
+            if isinstance(value, dict) and value.get(child) is None:
+                raise MissingRequiredFieldError(
+                    f"required nested field {path!r} is null in some event"
+                )
 
     # FM-12: row-count range.
     result = batch.validate(
