@@ -27,7 +27,7 @@ data stack:
 - Infrastructure-as-code (Terraform)
 - CI/CD with branch protection (GitHub Actions)
 - Data quality (dbt tests + Great Expectations)
-- Observability + lineage (dbt docs, Cloud Logging, Slack alerts)
+- Observability + lineage (dbt docs, Cloud Logging, Discord alerts)
 - Downstream consumer (Streamlit dashboard)
 
 Together, the two projects show the ability to work across both ends of the

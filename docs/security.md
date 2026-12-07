@@ -109,7 +109,7 @@ during an incident.
 | Author's Google login (Owner, billing) | Author's devices; 2-step verification | Author | — (password manager, 2SV) | Google account recovery; review Cloud Audit Logs |
 | Author's GitHub login (repo admin) | Author's devices; 2FA | Author | — | GitHub recovery; review the security log |
 | `osp-dashboard-prod` key JSON | Streamlit Community Cloud app secrets **only** | Dashboard | **90 days** | RUNBOOK §3.4; the per-user query quota caps the damage meanwhile |
-| Slack webhook URL | Cloud Monitoring notification channel; GitHub Actions **environment** secret `SLACK_WEBHOOK_URL` in environment `ci-alerts` (deployment branches: `main`, `build/agentic`); record copy in Secret Manager `osp_slack_webhook_url` | Monitoring; CI on protected branches | Yearly, and on leak | RUNBOOK §3.4 (three places) |
+| Discord webhook URL ([ADR 0007](adr/0007-discord-alerts.md)) | Cloud Monitoring notification channel (feeds the M7 alert-router function via Pub/Sub); GitHub Actions **environment** secret `DISCORD_WEBHOOK_URL` in environment `ci-alerts` (deployment branches: `main`, `build/agentic`); record copy in Secret Manager `osp_discord_webhook_url` | Monitoring (via the router function); CI on protected branches | Yearly, and on leak | RUNBOOK §3.4 (three places) |
 | GitHub token for the language lookup (contract §5.7, option A) | Prod Secret Manager `osp_github_token` | The language-lookup job | Yearly (set at creation) | Revoke on GitHub; no repo access to lose |
 
 **Not credentials, deliberately:**
@@ -190,7 +190,7 @@ Contract §8 left open which account issues it. Decision:
 ### 3.3 Terraform state
 
 Terraform never holds a secret value. Secrets exist in Terraform as empty
-shells, and values are added by hand (architecture §2). The Slack channel
+shells, and values are added by hand (architecture §2). The Discord channel
 stays outside Terraform for the same reason (access matrix §4). State is
 still treated as sensitive, because it lists every resource and identity.
 It lives in the versioned `osp-terraform-state` bucket, readable only by
@@ -205,7 +205,7 @@ removed the bot GitHub token.) So:
   - the dashboard key's age:
     `gcloud iam service-accounts keys list --iam-account=osp-dashboard-prod@… --managed-by=user`;
   - the language token's expiry date, in GitHub settings;
-  - the Slack webhook's last rotation date in the Secret Manager record.
+  - the Discord webhook's last rotation date in the Secret Manager record.
 - GitHub's expiry email for the language token goes to the author's
   inbox directly (the token is in the author's account).
 
@@ -299,3 +299,4 @@ new credential is added, or after any SEV1.
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §3 credential inventory drops the bot Google login, bot GitHub password/2FA, and bot classic token rows. §3.1 Streamlit trust-model paragraph rewritten (no bot GitHub identity to reach the app). §3.2 language token: author is the only option. §3.4 drops the bot-token rotation and bot-Gmail forwarding. §4 GitHub audit row covers the author only. §5 updated: no GCP login on the agent machine; GitHub login still there, limited by `main`'s approval rule. |
 | 2026-12-01 | §3.1: `iam.serviceAccountKeyExpiryHours` org policy measured unavailable on dev (personal Google account, no attached organization — [ADR 0005](adr/0005-personal-google-account.md)). Dashboard key's 90-day manual rotation is the only expiry guard until re-measurement at prod cutover. |
 | 2026-12-07 | §3.2 cross-references [ADR 0006](adr/0006-language-lookup.md) for the token's usage shape (weekly, `osp-language-prod`). Token policy itself unchanged. |
+| 2026-12-07 | Applied [ADR 0007](adr/0007-discord-alerts.md): §3 credential inventory row renamed Slack → Discord; same three storage locations (Monitoring notification channel, GitHub Actions `ci-alerts` env secret, Secret Manager record copy). The M7 alert-router function is a new reader surface; §3.4 rotation procedure stays "three places." |

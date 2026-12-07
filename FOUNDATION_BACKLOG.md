@@ -70,7 +70,7 @@ or cloud resources so every subsequent choice has something to check against.
   implements exactly this table.
 
 - [x] **A9. On-call & incident runbook** — `RUNBOOK.md`. Alert routing
-  (Slack webhook), incident template (timeline, impact, root cause,
+  (Discord webhook), incident template (timeline, impact, root cause,
   follow-ups), severity levels with concrete examples. Starts mostly empty;
   grows with every real incident. Done when: committed and ready to accept
   entries.
@@ -96,8 +96,8 @@ or cloud resources so every subsequent choice has something to check against.
     covers buckets/datasets/SAs/secrets only.
   - **Deploy workflow** — nothing builds/deploys services on merge (C6 is
     Terraform-only).
-  - **Production alert path** — C8 proves CI → Slack, not Cloud Logging →
-    Slack.
+  - **Production alert path** — C8 proves CI → Discord, not Cloud Logging →
+    Discord.
   - **Apply A11's approved decisions** (`docs/cost_model.md` §8) to
     `architecture.md`: daily dbt via its own Scheduler job, retention
     instead of "keep forever", ingest no longer invokes dbt. (Contract,
@@ -249,12 +249,12 @@ phase, the cloud account mirrors what the operating docs promise.
   applies on merge.
 
 - [ ] **C7. Secrets wired** — real values populated in Secret Manager
-  (Slack webhook URL at minimum); GitHub Actions secrets configured to
+  (Discord webhook URL at minimum); GitHub Actions secrets configured to
   authenticate CI to GCP (preferring Workload Identity Federation over
   long-lived keys). Done when: a CI job can read a secret end-to-end.
 
 - [ ] **C8. Alerting webhook end-to-end** — a dummy workflow failure posts
-  to Slack. Done when: a planted failure in CI results in a Slack message
+  to Discord. Done when: a planted failure in CI results in a Discord message
   within 1 minute.
 
 - [~] **C9. Billing kill switch** *(author deploys; agent writes the
@@ -294,7 +294,7 @@ months. Any surface misconfigured gets caught here, with nothing at stake.
   on that PR, green after the fix.
 
 - [ ] **D5. Deliberate incident drill** — a planted failure fires the
-  Slack webhook; log the "incident" in RUNBOOK.md using the template. Done
+  Discord webhook; log the "incident" in RUNBOOK.md using the template. Done
   when: RUNBOOK.md has its first (synthetic) entry.
 
 ---
@@ -333,3 +333,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-11-20 | [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md): C10 "Agent identities" simplified to just `osp-builder-dev`. No bot Google or bot GitHub accounts. |
 | 2026-12-03 | B11 required-check drills done for all five M2 verifiers (workflow-policy, failure-mode-coverage, doc-commands, commit-paths, red-proof). B11 stays `[~]` pending M4 (contract↔schema.yml, `full_refresh: false`, `dbt build --empty`) and M5 (access matrix↔Terraform, retention/soft-delete/cleanup-policy, dev-dataset-expiration) verifiers. |
 | 2026-12-07 | C4 (Terraform repo structure) closed. Session 13's PR #88 landed `terraform/` with versions / providers / variables / main / outputs; CI's `terraform-fmt` and `terraform-validate` jobs green. First C5 subject — raw-events buckets, prod + dev — landed in PR #89 the same day. |
+| 2026-12-07 | ADR 0007 cascade: Slack → Discord in C5 (secret shell name) and C7/C8 wording. Record secret now `osp_discord_webhook_url`; CI alert destination stays a webhook, just a different host. |

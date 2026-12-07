@@ -69,8 +69,10 @@ PAT, no forwarded Gmail.
 4. **Settings → Actions → General:** turn on **Require actions to be
    pinned to a full-length commit SHA**.
 5. **Settings → Environments → New environment `ci-alerts`:** deployment
-   branches `main` and `build/agentic` only. Add the Slack webhook as its
-   secret `SLACK_WEBHOOK_URL` when Slack exists (backlog C7). Never as a
+   branches `main` and `build/agentic` only. Add the Discord webhook URL
+   (from the Discord channel's Edit Channel → Integrations → Webhooks
+   page) as its secret `DISCORD_WEBHOOK_URL` when the channel exists
+   (backlog C7; [ADR 0007](adr/0007-discord-alerts.md)). Never as a
    repository secret.
 
 **Done when:** the repo's **Security** tab shows "Report a vulnerability",
@@ -264,3 +266,4 @@ where the agent reads the output but holds no prod credentials.
 | 2026-11-18 | §1.3 step 5: commit authorship (Q1 answered). §1.4 added: private vulnerability reporting, Dependabot alerts, secret scanning. |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §§1.2, 1.3 and 2.4 replaced by one-line "removed" markers (bot Google account, bot GitHub account, agent-machine `gcloud` login). §2.2 drops the `iam.serviceAccountTokenCreator` grant to `<bot-email>`. Front matter rewritten to say every command runs as the author. §1.1 marked done. Section numbers preserved so other docs' links don't break. |
 | 2026-12-01 | §2.1 notes added: new Console "Enforcement" toggle on budgets (pick "Alerts only"); quota UI now TiB-only by default (type `0.01` for 10.24 GiB); Org Policy unavailable on personal accounts. §2.3 notes the missing `serviceusage.serviceUsageConsumer` grant in `deploy.sh` with the by-hand workaround (tracked in `OPEN_LOOPS.md`). |
+| 2026-12-07 | Applied [ADR 0007](adr/0007-discord-alerts.md): §1.3 step 5 Slack webhook step → Discord webhook step (create via Discord channel's Edit Channel → Integrations → Webhooks); secret name `SLACK_WEBHOOK_URL` → `DISCORD_WEBHOOK_URL`. |

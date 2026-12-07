@@ -111,7 +111,7 @@ Specifics for oss-pulse:
 - **Service accounts:** `osp-<role>-<env>@...` — e.g. `osp-ingest-prod`,
   `osp-dbt-dev`
 - **Secret Manager entries:** `osp_<purpose>` — e.g.
-  `osp_slack_webhook_url`
+  `osp_discord_webhook_url`
 - **Python modules:** snake_case; pipeline stages prefixed `sN_` where
   ordering matters
 - **dbt models:** match the BigQuery table they produce
@@ -124,7 +124,7 @@ Zero secrets in the repo. Ever. Not in `.env` files, not in
 
 - Pipeline secrets live in Google Secret Manager. The exceptions, each
   listed with its reason in `docs/security.md` §3: the dashboard key
-  (Streamlit secrets) and CI's Slack webhook (a GitHub Actions
+  (Streamlit secrets) and CI's Discord webhook (a GitHub Actions
   environment secret). (The bot GitHub token exception was removed by
   [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md).)
 - CI reads them from GitHub Actions secrets, scoped per environment
@@ -274,7 +274,7 @@ Said once, loudly, to resist feature creep:
 - Not multi-source — GH Archive only (until v1 ships cleanly)
 - No ML models in v1 — analytics only
 - No user auth on the dashboard beyond Streamlit's built-in password
-- No PagerDuty-style on-call — Slack webhook alerts are the ceiling
+- No PagerDuty-style on-call — Discord webhook alerts are the ceiling
 
 Anything in this list requires its own ADR before scope changes.
 
@@ -293,3 +293,4 @@ Anything in this list requires its own ADR before scope changes.
 | 2026-11-18 | §10: deploy commands updated for Cloud Run jobs (ADR 0003). | [0003](docs/adr/0003-ingest-and-build-as-cloud-run-jobs.md) |
 | 2026-11-20 | §9: no bot accounts; commits are authored and pushed by Robert personally (supersedes the "bot pushes" arrangement from 2026-11-18). | [0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md) |
 | 2026-12-01 | §1: dedicated-account rule amended in practice — author's existing Google account is used after Google's phone-number signup limit blocked creating a new one. Project-level isolation preserved. | [0005](docs/adr/0005-personal-google-account.md) |
+| 2026-12-07 | §5 and §11: Slack → Discord as the alert destination. Record secret renamed `osp_slack_webhook_url` → `osp_discord_webhook_url`. Transformer function (Cloud Logging → Pub/Sub → Cloud Run → Discord webhook) lands at M7. | [0007](docs/adr/0007-discord-alerts.md) |

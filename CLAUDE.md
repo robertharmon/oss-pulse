@@ -124,7 +124,7 @@ Pulled from `DECISIONS.md` §9 — treat as muscle memory:
   descriptions. The author of a commit is Robert. AI assistance is not
   recorded in version control.
 - **Scope boundaries live in `DECISIONS.md` §11.** Anything beyond those
-  (streaming, multi-cloud, multi-source, ML models, non-Slack alerting)
+  (streaming, multi-cloud, multi-source, ML models, non-Discord alerting)
   requires an ADR first, not a code change.
 
 ## When in doubt

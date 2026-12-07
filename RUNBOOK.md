@@ -21,9 +21,9 @@ paging is out of scope (DECISIONS §11).
 
 | Source | Fires when | Lands in |
 |---|---|---|
-| Cloud Logging alert policy (prod) | Any `ERROR` log from `osp-ingest-prod` or `osp-dbt-prod` (this includes dbt test failures, which exit non-zero) | Slack, through a notification channel created by hand. Its webhook URL is also kept as a record in Secret Manager `osp_slack_webhook_url`; nothing reads it from there. |
-| Ingest retry rule (prod) | An hour fails its 3rd scheduled attempt (availability failures), or fails once on its content (data contract §3.3) | Same Slack channel (it's an `ERROR` log) |
-| GitHub Actions | A workflow fails on `main` or `build/agentic` | Same Slack channel, through GitHub secret `SLACK_WEBHOOK_URL` |
+| Cloud Logging alert policy (prod) | Any `ERROR` log from `osp-ingest-prod` or `osp-dbt-prod` (this includes dbt test failures, which exit non-zero) | Discord ([ADR 0007](docs/adr/0007-discord-alerts.md)), through a notification channel created by hand that feeds the `osp-alert-router-prod` Cloud Run function via Pub/Sub; the function reshapes the alert JSON and posts to the Discord webhook. The webhook URL is kept as a record in Secret Manager `osp_discord_webhook_url`. |
+| Ingest retry rule (prod) | An hour fails its 3rd scheduled attempt (availability failures), or fails once on its content (data contract §3.3) | Same Discord channel (it's an `ERROR` log) |
+| GitHub Actions | A workflow fails on `main` or `build/agentic` | Same Discord channel, through GitHub secret `DISCORD_WEBHOOK_URL` |
 | Google budget alert (dev, prod) | Spend crosses $1 / $2 (dev) or $1 / $5 (prod) | Email to the author. **Notification only. It doesn't stop spending** (DECISIONS §1). |
 | Billing kill switch (dev, prod) | Spend crosses the budget ($2 dev, $5 prod) | It **unlinks billing**, so every service in that project stops. You'll find out from the budget email and from everything else failing. See §3.5. |
 
@@ -115,19 +115,19 @@ build.
 
 From DECISIONS §5. Order matters.
 1. **Rotate first.** Revoke or regenerate the credential at its source:
-   Slack for the webhook, GCP for a key, GitHub for a token.
-2. **Update every place the new value is used.** For the Slack webhook
+   Discord for the webhook, GCP for a key, GitHub for a token.
+2. **Update every place the new value is used.** For the Discord webhook
    that's three places, and missing the first silently breaks prod alerts:
    - the Cloud Monitoring **notification channel** (set by hand; nothing
      reads it from Secret Manager),
-   - the GitHub Actions environment secret `SLACK_WEBHOOK_URL`
+   - the GitHub Actions environment secret `DISCORD_WEBHOOK_URL`
      (environment `ci-alerts`),
    - the record copy in Secret Manager.
 
    For the dashboard key, it's Streamlit's app secrets; reboot the app
    before checking it works (`docs/security.md` §3.1).
 3. **Check whether the old credential was used.** Look in Cloud Audit
-   Logs (GCP), the GitHub security log, or Slack's app logs for activity
+   Logs (GCP), the GitHub security log, or Discord's integration logs for activity
    between the leak and the rotation.
 4. **Only after the old credential is dead,** scrub history with
    `git filter-repo` if it was committed. On this public repo that means:
@@ -160,7 +160,7 @@ Applies to both projects; each has its own budget and kill switch
      replay hours, §3.1).
    - **Restored by hand:**
      - Terraform state bucket, if lost: re-import or rebuild state.
-     - Secret values and the Slack notification channel.
+     - Secret values and the Discord notification channel.
      - The Streamlit dashboard key.
      - The kill switch's own deployment.
    - **Lost for good:** `raw_ingest_audit` history, which can't be
