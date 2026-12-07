@@ -2,15 +2,27 @@
 # Deploy, drill, or switch the billing kill switch for one project
 # (backlog C9, docs/author_setup.md §2.3).
 #
-# Run by the AUTHOR in Cloud Shell, from the repo's killswitch/ folder. It
-# needs billing and IAM permissions that agents never hold (ADR 0002 §2).
+# Run by the AUTHOR in Cloud Shell, from the repo's killswitch/ folder.
 #
 # Usage:
 #   ./deploy.sh deploy <project-id> <dev|prod> [simulate|live]   # default: simulate
 #   ./deploy.sh drill  <project-id> <dev|prod>                   # publish a fake over-budget message
 #
-# Prerequisites (author_setup §2.1): the Pub/Sub topic osp-budget-<env>
-# exists and the project's budget is connected to it.
+# Prerequisites (handled by `terraform apply` as of C5 part 6b):
+# - osp-killswitch-<env> service account exists (terraform/service_accounts.tf).
+# - Its IAM grants are in place (terraform/iam.tf: billing.projectManager,
+#   browser, serviceusage.serviceUsageConsumer, billing.viewer).
+# - osp-budget-<env> Pub/Sub topic exists (terraform/killswitch.tf).
+# - gcf-artifacts Artifact Registry repo exists with keep-2-newest
+#   cleanup (terraform/artifact_registry.tf).
+# - run.invoker on the function's own Cloud Run service is granted
+#   (terraform/killswitch.tf).
+# - The project's budget is connected to the Pub/Sub topic (author
+#   action, docs/author_setup.md §2.1).
+#
+# What this script still does: deploys the function's source code via
+# `gcloud functions deploy --source` and runs drills by publishing a
+# synthetic over-budget message.
 set -euo pipefail
 
 usage() { sed -n '9,11p' "$0" >&2; exit 2; }
@@ -30,34 +42,17 @@ deploy() {
     artifactregistry.googleapis.com eventarc.googleapis.com pubsub.googleapis.com \
     cloudbilling.googleapis.com
 
-  if ! gcloud iam service-accounts describe "$sa" --project="$project" >/dev/null 2>&1; then
-    gcloud iam service-accounts create "$name" --project="$project" \
-      --display-name="oss-pulse billing kill switch ($env)"
-  fi
-
-  # Grants, exactly as docs/access_matrix.md §4 lists them.
-  gcloud projects add-iam-policy-binding "$project" --condition=None \
-    --member="serviceAccount:$sa" --role=roles/billing.projectManager
-  gcloud projects add-iam-policy-binding "$project" --condition=None \
-    --member="serviceAccount:$sa" --role=roles/browser
-  # Required by Eventarc for Pub/Sub trigger validation at deploy time;
-  # without it, `gcloud functions deploy` fails on the first create with
-  # an INVALID_ARGUMENT on the Eventarc trigger (Session 09, 2026-12-01).
-  gcloud projects add-iam-policy-binding "$project" --condition=None \
-    --member="serviceAccount:$sa" --role=roles/serviceusage.serviceUsageConsumer
-  billing_account=$(gcloud billing projects describe "$project" \
-    --format='value(billingAccountName)')
-  gcloud billing accounts add-iam-policy-binding "${billing_account#billingAccounts/}" \
-    --member="serviceAccount:$sa" --role=roles/billing.viewer
+  # SA, IAM, Pub/Sub topic, Artifact Registry gcf-artifacts repo, and
+  # the run.invoker binding are all Terraform-owned as of C5 part 6b.
+  # If a `terraform apply` hasn't happened yet for this project, the
+  # function deploy below will 403 or 400 — run `terraform apply`
+  # first, or import the existing resources into state.
 
   gcloud functions deploy "$name" --gen2 --project="$project" --region="$region" \
     --runtime=python311 --source=. --entry-point=stop_billing \
     --trigger-topic="$topic" --service-account="$sa" --trigger-service-account="$sa" \
     --no-allow-unauthenticated --max-instances=1 \
     --set-env-vars="KILLSWITCH_PROJECT_ID=$project,KILLSWITCH_MODE=$mode"
-
-  gcloud run services add-iam-policy-binding "$name" --project="$project" \
-    --region="$region" --member="serviceAccount:$sa" --role=roles/run.invoker
 
   echo "Deployed $name in $mode mode."
 }
