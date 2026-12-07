@@ -32,11 +32,17 @@ Spec:
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Protocol
 
 import pandas as pd
+
+# pandas_gbq imported module-style so tests patching
+# `pandas_gbq.read_gbq` intercept the call. `from pandas_gbq import
+# read_gbq` would bypass the patch.
+import pandas_gbq  # type: ignore[import-untyped]
 
 # Mart names map 1:1 with contract §5 table names. Kept as a closed
 # set so a typo in a chart module blows up here rather than silently
@@ -72,6 +78,11 @@ class DashboardData(Protocol):
         ...
 
 
+# Default fixtures directory, repo-relative. Tests and alternative
+# deployments can override via MockDashboardData(fixtures_dir=...).
+_DEFAULT_FIXTURES_DIR = Path(__file__).parent.parent.parent / "fixtures"
+
+
 class MockDashboardData:
     """Reads mart data from CSV fixtures under a directory.
 
@@ -81,7 +92,7 @@ class MockDashboardData:
     """
 
     def __init__(self, fixtures_dir: Path | None = None) -> None:
-        raise NotImplementedError
+        self.fixtures_dir = fixtures_dir or _DEFAULT_FIXTURES_DIR
 
     def load_mart(
         self,
@@ -99,7 +110,22 @@ class MockDashboardData:
             ValueError — `mart_name` isn't in `KNOWN_MARTS`.
             FileNotFoundError — fixture CSV is missing.
         """
-        raise NotImplementedError
+        if mart_name not in KNOWN_MARTS:
+            raise ValueError(
+                f"unknown mart {mart_name!r}; known marts: {sorted(KNOWN_MARTS)}"
+            )
+        path = self.fixtures_dir / f"{mart_name}.csv"
+        df = pd.read_csv(path)
+
+        if as_of_date is not None and mart_name in _SNAPSHOT_MARTS:
+            # Filter by string compare so we don't care whether the CSV
+            # reader parsed `as_of_date` as a date or kept it as a
+            # string; both `"2026-12-06"` and `date(2026,12,6).isoformat()`
+            # match. Column-preserving slice keeps the schema on empty
+            # results.
+            df = df[df["as_of_date"].astype(str) == as_of_date.isoformat()]
+
+        return df
 
 
 class BigQueryDashboardData:
@@ -117,7 +143,8 @@ class BigQueryDashboardData:
     """
 
     def __init__(self, project_id: str, dataset_id: str) -> None:
-        raise NotImplementedError
+        self.project_id = project_id
+        self.dataset_id = dataset_id
 
     def load_mart(
         self,
@@ -131,17 +158,38 @@ class BigQueryDashboardData:
             ValueError — `mart_name` isn't in `KNOWN_MARTS`, or a
             snapshot mart was requested without `as_of_date`.
         """
-        raise NotImplementedError
+        if mart_name not in KNOWN_MARTS:
+            raise ValueError(
+                f"unknown mart {mart_name!r}; known marts: {sorted(KNOWN_MARTS)}"
+            )
 
+        fq_table = f"`{self.project_id}.{self.dataset_id}.{mart_name}`"
+        # S608 suppressions: project_id/dataset_id come from trusted
+        # env vars (cutover-set), mart_name is bounded by KNOWN_MARTS,
+        # and as_of_date is a `date` object the caller built in Python.
+        # No external untrusted input reaches the query — parameterised
+        # queries aren't the right tool here because the identifier
+        # (table name) can't be parameterised in BigQuery SQL.
+        if mart_name in _SNAPSHOT_MARTS:
+            if as_of_date is None:
+                raise ValueError(
+                    f"snapshot mart {mart_name!r} requires an as_of_date; "
+                    "pass one computed in Python (cost_model §4.4)"
+                )
+            query = (
+                f"SELECT * FROM {fq_table} "  # noqa: S608
+                f"WHERE as_of_date = DATE('{as_of_date.isoformat()}')"
+            )
+        else:
+            query = f"SELECT * FROM {fq_table}"  # noqa: S608
 
-# Default fixtures directory, repo-relative. Tests and alternative
-# deployments can override via MockDashboardData(fixtures_dir=...).
-_DEFAULT_FIXTURES_DIR = Path(__file__).parent.parent.parent / "fixtures"
+        result: pd.DataFrame = pandas_gbq.read_gbq(query, project_id=self.project_id)
+        return result
 
 
 def get_data_source(
     *,
-    env: os._Environ[str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> DashboardData:
     """Return the data source selected by ``OSP_DASHBOARD_MODE``.
 
@@ -154,4 +202,18 @@ def get_data_source(
 
     `env` is injectable for tests. In production `os.environ` is used.
     """
-    raise NotImplementedError
+    env_mapping: Mapping[str, str] = env if env is not None else os.environ
+    mode = env_mapping.get("OSP_DASHBOARD_MODE", "mock")
+
+    if mode == "mock":
+        return MockDashboardData()
+    if mode == "live":
+        project = env_mapping.get("OSP_DASHBOARD_PROJECT")
+        dataset = env_mapping.get("OSP_DASHBOARD_DATASET")
+        if project is None or dataset is None:
+            raise ValueError(
+                "OSP_DASHBOARD_MODE=live requires OSP_DASHBOARD_PROJECT and "
+                "OSP_DASHBOARD_DATASET; one or both were missing from env."
+            )
+        return BigQueryDashboardData(project_id=project, dataset_id=dataset)
+    raise ValueError(f"unknown OSP_DASHBOARD_MODE {mode!r}; expected 'mock' or 'live'")
