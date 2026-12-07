@@ -1,0 +1,16 @@
+repo_id,repo_name,as_of_date,stars_7d,prs_opened_7d,prs_merged_7d,stars_delta_wow,prs_opened_delta_wow,prs_merged_delta_wow
+101,anthropic/claude-code,2026-12-06,1842,47,41,312,8,7
+102,ollama/ollama,2026-12-06,2104,89,76,245,15,11
+103,langchain-ai/langchain,2026-12-06,987,62,51,189,-4,3
+104,apache/airflow,2026-12-06,443,118,104,167,22,18
+105,dbt-labs/dbt-core,2026-12-06,298,34,30,152,6,5
+106,denoland/deno,2026-12-06,811,27,24,141,-2,1
+107,microsoft/vscode,2026-12-06,1560,203,181,128,41,37
+108,streamlit/streamlit,2026-12-06,672,41,38,118,9,8
+109,duckdb/duckdb,2026-12-06,534,22,19,97,3,2
+110,pandas-dev/pandas,2026-12-06,201,58,52,84,-11,-8
+111,python/cpython,2026-12-06,399,76,68,76,14,10
+112,getsentry/sentry,2026-12-06,187,45,41,52,5,4
+113,rust-lang/rust,2026-12-06,423,91,82,41,19,15
+114,facebook/react,2026-12-06,678,34,31,33,2,1
+115,torvalds/linux,2026-12-06,112,0,0,18,0,0

@@ -1,0 +1,27 @@
+[project]
+name = "osp-dashboard"
+version = "0.0.0"
+description = "oss-pulse Streamlit dashboard: four charts, one per mart (data contract §6)"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    # Streamlit Community Cloud's hosted runtime.
+    "streamlit>=1.40,<2.0",
+    # pandas: every chart function takes a DataFrame.
+    "pandas>=2.2,<3.0",
+    # plotly: chart library of choice. Alternative is Streamlit's
+    # native st.bar_chart / st.line_chart, which are less flexible.
+    "plotly>=5.24,<6.0",
+    # BigQuery client for the live data path. Not reached in tests
+    # (the data layer accepts a `mode="mock"` for fixture DataFrames).
+    "google-cloud-bigquery>=3.26,<4.0",
+    # pandas-gbq for `read_gbq`. Cleaner API than raw BigQuery for
+    # "just give me a DataFrame from this query."
+    "pandas-gbq>=0.24,<1.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/osp_dashboard"]
