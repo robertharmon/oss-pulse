@@ -60,7 +60,46 @@ def trending_chart(df: pd.DataFrame, *, top_n: int = _DEFAULT_TOP_N) -> go.Figur
         KeyError — if `repo_name` is missing (we can't label bars
         without it).
     """
-    raise NotImplementedError
+    if df.empty:
+        return _empty_figure("No trending data available")
+
+    if "repo_name" not in df.columns:
+        raise KeyError("trending_chart: input DataFrame must have a 'repo_name' column")
+
+    available_deltas = [
+        (col, label) for col, label in _DELTA_COLUMNS if col in df.columns
+    ]
+    if not available_deltas:
+        return _empty_figure("No delta columns to render")
+
+    primary_sort_key, _ = available_deltas[0]
+    top = df.nlargest(top_n, primary_sort_key).iloc[::-1]
+    # ``nlargest`` gives us the top rows in descending order of the
+    # sort key; the ``[::-1]`` flip puts the biggest bar at the top of
+    # the horizontal chart (Plotly renders the first row at the bottom
+    # by default).
+
+    fig = go.Figure()
+    for col, label in available_deltas:
+        fig.add_trace(
+            go.Bar(
+                name=label,
+                y=top["repo_name"],
+                x=top[col],
+                orientation="h",
+            )
+        )
+
+    fig.update_layout(
+        title=f"Trending repos — week-over-week delta (top {top_n})",
+        barmode="group",
+        xaxis_title="Δ in the last 7 days vs. prior 7 days",
+        yaxis_title=None,
+        legend_title=None,
+        height=max(400, 40 * len(top) + 100),
+        margin={"l": 0, "r": 0, "t": 60, "b": 40},
+    )
+    return fig
 
 
 def _empty_figure(message: str) -> go.Figure:
@@ -69,4 +108,21 @@ def _empty_figure(message: str) -> go.Figure:
     Used for empty-data and missing-column cases so the dashboard
     shows something meaningful rather than a blank canvas.
     """
-    raise NotImplementedError
+    fig = go.Figure()
+    fig.update_layout(
+        annotations=[
+            {
+                "text": message,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.5,
+                "y": 0.5,
+                "showarrow": False,
+                "font": {"size": 16},
+            }
+        ],
+        xaxis={"visible": False},
+        yaxis={"visible": False},
+        height=200,
+    )
+    return fig

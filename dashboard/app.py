@@ -55,7 +55,13 @@ def main() -> None:
 
     df = _load_trending_fixture()
     fig = trending_chart(df)
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
+
+    # Sentinel for AppTest: appears after `plotly_chart`, so it's only
+    # rendered when the chart succeeded. Lets the integration test
+    # assert "chart rendered" without inspecting the chart element
+    # itself (AppTest's typed accessors don't cover `plotly_chart`).
+    st.caption(f"Rendered {len(df)} rows from the fixture.")
 
 
 if __name__ == "__main__":
