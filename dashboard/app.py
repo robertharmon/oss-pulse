@@ -1,10 +1,8 @@
 """oss-pulse Streamlit dashboard entry point.
 
-Four charts, one per mart (data_contract.md §6). This first version
-renders the trending-repos chart from a fixture CSV so the app is
-reviewable before dev BigQuery lands. A follow-up PR adds the real
-BigQuery data layer and flips the fixture read behind an env-var
-toggle (`OSP_DASHBOARD_MODE=live`).
+Four charts, one per mart (data_contract.md §6). The data source
+flips between mock (fixture CSV) and live (BigQuery) via the
+`OSP_DASHBOARD_MODE` env var — default `mock`, cutover sets `live`.
 
 Run locally:
     streamlit run dashboard/app.py
@@ -14,27 +12,45 @@ Open http://localhost:8501 in a browser.
 
 from __future__ import annotations
 
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
 from osp_dashboard.charts.trending import trending_chart
+from osp_dashboard.data import get_data_source
 
-# Repo-relative; works whether the app is launched from the repo root
-# or from `dashboard/`.
-_FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+def _latest_snapshot_date() -> datetime:
+    """Return the latest `as_of_date` the dashboard asks for.
+
+    Python-computed literal — no `CURRENT_DATE()` (cost_model §4.4).
+    Yesterday UTC, since the daily dbt build at 01:30 UTC produces
+    the previous day's partition.
+
+    Note for mock mode: the fixture's `as_of_date` is `2026-12-06`.
+    If your current yesterday-UTC differs, the Mock data layer's
+    date filter will return an empty DataFrame and the chart shows
+    "No trending data available". Update the fixture dates, or at
+    cutover the BigQuery data path will have real partitions for
+    whatever "yesterday" is at that time.
+    """
+    return datetime.now(UTC) - timedelta(days=1)
 
 
 @st.cache_data(ttl=3600)
-def _load_trending_fixture() -> pd.DataFrame:
-    """Load the trending-repos fixture.
+def _load_trending_mart() -> pd.DataFrame:
+    """Load mart_trending_repos for the latest `as_of_date`.
 
     Cached with ``ttl=3600`` to match data_contract.md §6.1's "load each
-    mart once per refresh, cached for an hour." The live-BigQuery
-    version in the follow-up PR replaces this body; the cache wrapper
-    and its signature stay.
+    mart once per refresh, cached for an hour." The data source is
+    chosen at process start via `get_data_source()` — mock (fixture
+    CSV) by default, live (BigQuery) when `OSP_DASHBOARD_MODE=live`.
     """
-    return pd.read_csv(_FIXTURES_DIR / "mart_trending_repos.csv")
+    source = get_data_source()
+    return source.load_mart(
+        "mart_trending_repos",
+        as_of_date=_latest_snapshot_date().date(),
+    )
 
 
 def main() -> None:
@@ -53,7 +69,7 @@ def main() -> None:
         "opened, and PRs merged (data_contract.md §5.3)."
     )
 
-    df = _load_trending_fixture()
+    df = _load_trending_mart()
     fig = trending_chart(df)
     st.plotly_chart(fig, width="stretch")
 
