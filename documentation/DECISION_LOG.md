@@ -1,6 +1,6 @@
 # Decision Log
 
-> **11 sessions**, most recent 2026-12-05. A session-indexed history of
+> **12 sessions**, most recent 2026-12-07. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -20,6 +20,7 @@
 | 09 | 2026-12-01 | [Author Setup Part 2 and ADR 0005 (Personal Google Account)](Session09_20261201_part_2_dev_project_adr0005.md) | Foundation & Governance / Infrastructure & Cloud |
 | 10 | 2026-12-03 | [M2 Close-Out: B11 Drills, D2 dbt Hello World, Dev Spike, Deny Rules](Session10_20261203_m2_closeout_drills_d2_devspike.md) | Foundation & Governance / Infrastructure & Cloud / Analytics & Modeling |
 | 11 | 2026-12-05 | [M3 s1 Built-Out, Red-Team Round, and the FM-06 Fix](Session11_20261205_m3_s1_buildout_red_team_fm06.md) | Data Ingestion / Foundation & Governance / Infrastructure & Cloud |
+| 12 | 2026-12-07 | [`raw_ingest_audit` Schema, Attempt Rule, Log Rule](Session12_20261207_raw_ingest_audit_rules.md) | Data Ingestion |
 
 ---
 
@@ -344,6 +345,23 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   s2, `raw_ingest_audit` writer, and the hour-loop retry are deferred —
   they need dev BigQuery (s2 + audit) or the Cloud Run deploy
   (hour-loop); all three are mechanical follow-ups now that s1 exists.
+
+- **S12** `pure logic landed` — Can the `raw_ingest_audit` rules be built
+  without dev BigQuery?
+  Yes. One stub→red→green PR (#83) landed the pure logic: `AUDIT_SCHEMA`
+  (16 fields matching contract §4.5), `AuditRow`, `build_audit_row`
+  (constructs from an `IngestResult` + load-job metadata),
+  `compute_attempt_number` (sorts priors, counts schedule failures since
+  the hour's last success, returns 1 for replay/backfill), `log_outcome`
+  (INFO on success; WARNING on scheduled availability FMs at attempts
+  1-2; ERROR on attempt 3+ or any content/replay/backfill failure; carries
+  structured extras on the `LogRecord` for Cloud Logging filters), and
+  `AVAILABILITY_FAILURE_MODES` = `{FM-01, FM-03, FM-04, FM-05}`.
+  45 unit tests, red-proof 25/25, reviewer and spec-reconstructor both
+  green. The BigQuery load-job wrapper (writes the row, threads
+  `rows_loaded`) and `tabledata.list` reader (fetches priors for
+  `compute_attempt_number`) are the remaining mechanical piece, deferred
+  until dev BigQuery lands.
 
 ## Subsystem: Analytics & Modeling
 
