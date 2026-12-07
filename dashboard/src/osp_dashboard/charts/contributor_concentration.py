@@ -35,7 +35,40 @@ def contributor_concentration_chart(df: pd.DataFrame) -> go.Figure:
     - Missing any of the four required columns -> annotated empty
       figure (does not raise).
     """
-    raise NotImplementedError
+    if df.empty:
+        return _empty_figure("No contributor concentration data available")
+
+    required = {"repo_name", "distinct_pr_openers_90d", "gini", "total_prs_opened_90d"}
+    if not required.issubset(df.columns):
+        return _empty_figure("No required columns to render")
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=df["distinct_pr_openers_90d"],
+            y=df["gini"],
+            mode="markers",
+            text=df["repo_name"],
+            customdata=df[["total_prs_opened_90d"]].to_numpy(),
+            hovertemplate=(
+                "<b>%{text}</b><br>"
+                "PR openers (90d): %{x}<br>"
+                "Total PRs opened (90d): %{customdata[0]}<br>"
+                "Gini: %{y:.2f}<extra></extra>"
+            ),
+            marker={"size": 10},
+        )
+    )
+
+    fig.update_layout(
+        title="Contributor concentration — Gini vs. distinct PR openers (90d)",
+        xaxis_title="Distinct PR openers (90d, log scale)",
+        yaxis_title="Gini coefficient",
+        xaxis={"type": "log"},
+        yaxis={"range": [0, 1]},
+        margin={"l": 0, "r": 0, "t": 60, "b": 40},
+    )
+    return fig
 
 
 def _empty_figure(message: str) -> go.Figure:
@@ -43,4 +76,21 @@ def _empty_figure(message: str) -> go.Figure:
 
     Same shape as the trending / language-share empty-figure helpers.
     """
-    raise NotImplementedError
+    fig = go.Figure()
+    fig.update_layout(
+        annotations=[
+            {
+                "text": message,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.5,
+                "y": 0.5,
+                "showarrow": False,
+                "font": {"size": 16},
+            }
+        ],
+        xaxis={"visible": False},
+        yaxis={"visible": False},
+        height=200,
+    )
+    return fig
