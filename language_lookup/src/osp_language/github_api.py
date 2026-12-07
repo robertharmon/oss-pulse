@@ -14,9 +14,10 @@ Spec:
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 # GitHub's REST API host. Pinned as a constant so tests can read it without
 # re-deriving the URL shape.
@@ -34,7 +35,11 @@ def github_repo_url(owner: str, name: str) -> str:
     Raises:
         ``ValueError`` — ``owner`` or ``name`` is empty or contains ``/``.
     """
-    raise NotImplementedError
+    if not owner or "/" in owner:
+        raise ValueError(f"invalid repo owner: {owner!r}")
+    if not name or "/" in name:
+        raise ValueError(f"invalid repo name: {name!r}")
+    return f"{_API_HOST}/repos/{owner}/{name}"
 
 
 @dataclass(frozen=True)
@@ -103,7 +108,64 @@ def parse_response(
         means the API changed shape, and silently caching ``None`` would
         make every repo look language-less.
     """
-    raise NotImplementedError
+    rate_limit = _parse_rate_limit(headers)
+    if status == 200:
+        parsed = json.loads(body)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"expected a JSON object, got {type(parsed).__name__}")
+        if "language" not in parsed:
+            raise ValueError("200 response is missing the 'language' key")
+        language = parsed["language"]
+        if language is not None and not isinstance(language, str):
+            raise ValueError(
+                "expected 'language' to be string or null, got "
+                f"{type(language).__name__}"
+            )
+        return GitHubResponse(
+            http_status=200,
+            primary_language=language,
+            not_found=False,
+            rate_limit=rate_limit,
+        )
+    if status == 404:
+        return GitHubResponse(
+            http_status=404,
+            primary_language=None,
+            not_found=True,
+            rate_limit=rate_limit,
+        )
+    return GitHubResponse(
+        http_status=status,
+        primary_language=None,
+        not_found=False,
+        rate_limit=rate_limit,
+    )
+
+
+# Safe-pause default when GitHub didn't return rate-limit headers: the
+# caller sees 0 remaining and a reset in the past, so should_pause
+# returns True (callers add 2 s and sleep; a past reset means "sleep
+# briefly, then retry"). Beats hammering on a 5xx with no headers.
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _parse_rate_limit(headers: Mapping[str, str]) -> RateLimitState:
+    """Parse ``X-RateLimit-Remaining`` and ``X-RateLimit-Reset`` from ``headers``.
+
+    Case-insensitive lookup — GitHub sends them one way, proxies may
+    rewrite them. Both default to 0/``_EPOCH`` if absent or unparseable,
+    so the caller pauses rather than hammers.
+    """
+    lower = {k.lower(): v for k, v in headers.items()}
+    try:
+        remaining = int(lower["x-ratelimit-remaining"])
+    except (KeyError, ValueError):
+        remaining = 0
+    try:
+        reset_at = datetime.fromtimestamp(int(lower["x-ratelimit-reset"]), tz=UTC)
+    except (KeyError, ValueError):
+        reset_at = _EPOCH
+    return RateLimitState(remaining=remaining, reset_at=reset_at)
 
 
 # Threshold at which the pacing rule kicks in. ADR 0006 §3 picks 50 to
@@ -120,4 +182,4 @@ def should_pause(state: RateLimitState, *, threshold: int = _PACING_THRESHOLD) -
     Separate from the sleep call so the sleep itself stays testable
     with a mocked clock (``main.py`` concern, not this module's).
     """
-    raise NotImplementedError
+    return state.remaining <= threshold

@@ -19,7 +19,7 @@ Spec:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
@@ -36,9 +36,15 @@ _UTC_US = pa.timestamp("us", tz="UTC")
 # osp_analytics_<env>.repo_primary_language (data_contract.md §5.7).
 # REQUIRED (``nullable=False``) matches the contract's non-nullable
 # columns; the load job rejects nulls there (DECISIONS §6, fail-fast).
-# Stubs commit: empty placeholder so the schema tests fail red;
-# populated in the implementation commit.
-CACHE_SCHEMA: pa.Schema = pa.schema([])
+CACHE_SCHEMA: pa.Schema = pa.schema(
+    [
+        pa.field("repo_id", pa.int64(), nullable=False),
+        pa.field("primary_language", pa.string(), nullable=True),
+        pa.field("fetched_at", _UTC_US, nullable=False),
+        pa.field("http_status", pa.int64(), nullable=False),
+        pa.field("not_found", pa.bool_(), nullable=False),
+    ]
+)
 
 
 @dataclass(frozen=True)
@@ -72,7 +78,13 @@ def build_cache_row(
 
     Spec: data_contract.md §5.7 (column semantics).
     """
-    raise NotImplementedError
+    return CacheRow(
+        repo_id=repo_id,
+        primary_language=response.primary_language,
+        fetched_at=fetched_at,
+        http_status=response.http_status,
+        not_found=response.not_found,
+    )
 
 
 # Window used to classify cache rows as "stale" (bucket b) vs. "routine"
@@ -113,4 +125,29 @@ def prioritize(
     Spec: ADR 0006 §3 "priority order" with the §3 bucket-(b)
     steady-state note.
     """
-    raise NotImplementedError
+    new: list[int] = []
+    stale: list[tuple[datetime, int]] = []
+    routine: list[tuple[datetime, int]] = []
+    not_yet_due: list[tuple[datetime, int]] = []
+    stale_cutoff = now - timedelta(days=_STALE_DAYS)
+    routine_cutoff = now - timedelta(days=_ROUTINE_DAYS)
+    for repo_id in candidate_repo_ids:
+        row = cache_snapshot.get(repo_id)
+        if row is None:
+            new.append(repo_id)
+        elif row.fetched_at <= stale_cutoff:
+            stale.append((row.fetched_at, repo_id))
+        elif row.fetched_at <= routine_cutoff:
+            routine.append((row.fetched_at, repo_id))
+        else:
+            not_yet_due.append((row.fetched_at, repo_id))
+    new.sort()
+    stale.sort()
+    routine.sort()
+    not_yet_due.sort()
+    return (
+        new
+        + [rid for _, rid in stale]
+        + [rid for _, rid in routine]
+        + [rid for _, rid in not_yet_due]
+    )
