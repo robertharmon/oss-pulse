@@ -53,7 +53,12 @@ def test_mock_default_fixtures_dir_resolves_to_dashboard_fixtures() -> None:
     source = MockDashboardData()
 
     # Green implementation must expose ``fixtures_dir`` as an attribute.
-    assert Path(source.fixtures_dir).resolve() == _REPO_FIXTURES_DIR.resolve()  # type: ignore[attr-defined]
+    # ``getattr`` (not ``source.fixtures_dir``) sidesteps the stub↔green mypy
+    # deadlock: the stub has no such attr, the green impl does, so a plain
+    # access needs an ignore in one state and errors in the other. ``getattr``
+    # returns ``Any`` and typechecks against both.
+    fixtures_dir = getattr(source, "fixtures_dir")  # noqa: B009
+    assert Path(fixtures_dir).resolve() == _REPO_FIXTURES_DIR.resolve()
 
 
 def test_mock_load_trending_without_as_of_date_returns_full_fixture() -> None:
@@ -247,8 +252,10 @@ def test_factory_live_mode_returns_bigquery_with_project_and_dataset() -> None:
 
     assert isinstance(got, BigQueryDashboardData)
     # Green impl must expose project_id / dataset_id as attributes.
-    assert got.project_id == "oss-pulse-2026"  # type: ignore[attr-defined]
-    assert got.dataset_id == "osp_analytics_prod"  # type: ignore[attr-defined]
+    # ``getattr`` (not ``got.project_id``) sidesteps the stub↔green mypy
+    # deadlock — see test_mock_default_fixtures_dir_resolves_to_dashboard_fixtures.
+    assert getattr(got, "project_id") == "oss-pulse-2026"  # noqa: B009
+    assert getattr(got, "dataset_id") == "osp_analytics_prod"  # noqa: B009
 
 
 def test_factory_live_mode_missing_project_env_raises() -> None:
