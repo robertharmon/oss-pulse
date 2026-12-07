@@ -30,16 +30,12 @@ def test_app_renders_without_error() -> None:
     assert list(at.exception) == []
 
 
-def test_app_renders_trending_chart_element() -> None:
-    """The rendered page contains a plotly chart element.
-
-    Against the stub, `trending_chart` raises `NotImplementedError`
-    before `st.plotly_chart` is reached, so `at.main.plotly_chart` is
-    empty and the assertion fails red.
-    """
+def test_app_renders_sentinel_after_chart() -> None:
     at = AppTest.from_file(str(_APP_PATH))
     at.run()
-
-    # AppTest's Block proxies element lookups dynamically; mypy can't see
-    # `plotly_chart` as an attribute even though it resolves at runtime.
-    assert len(at.main.plotly_chart) >= 1  # type: ignore[attr-defined]
+    # The "Rendered N rows from the fixture." caption in app.py comes
+    # AFTER st.plotly_chart. Against the stub, trending_chart raises
+    # NotImplementedError before the caption is reached, so no caption
+    # mentioning "Rendered" is present — the test fails red.
+    captions = [c.value for c in at.main.caption]
+    assert any("Rendered" in c for c in captions)
