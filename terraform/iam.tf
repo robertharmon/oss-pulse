@@ -361,3 +361,39 @@ resource "google_billing_account_iam_member" "killswitch_prod_billing_viewer" {
   role               = "roles/billing.viewer"
   member             = "serviceAccount:${google_service_account.osp_killswitch_prod.email}"
 }
+
+# --- Alerting pipeline (ADR 0007, C5 part 8a) ---
+
+# Cloud Monitoring's notification service agent posts the alert JSON to
+# the Pub/Sub topic. The service agent lives at
+# `service-<project-number>@gcp-sa-monitoring-notification.iam.gserviceaccount.com`.
+# Granted here with `google_pubsub_topic_iam_member` scoped to the one
+# topic (not project-wide pubsub.publisher).
+resource "google_pubsub_topic_iam_member" "monitoring_publishes_alerts" {
+  provider = google.prod
+  topic    = google_pubsub_topic.alerts.name
+  role     = "roles/pubsub.publisher"
+  member   = "serviceAccount:service-${data.google_project.prod.number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+}
+
+# osp-alert-router-prod reads the Discord webhook URL via --set-secrets
+# at function startup. The decision ADR 0007 left open — secretAccessor
+# vs deploy-time env var — resolves to secretAccessor here because
+# --set-secrets mounts the Secret Manager value into an env var at
+# cold-start without the URL ever appearing in the deploy command.
+resource "google_secret_manager_secret_iam_member" "alert_router_discord_webhook" {
+  provider  = google.prod
+  secret_id = google_secret_manager_secret.discord_webhook_url.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.osp_alert_router_prod.email}"
+}
+
+# Deploy SA needs serviceAccountUser on the router SA so `gcloud
+# functions deploy --service-account=osp-alert-router-prod@...` works.
+# Same mechanical pattern as the ingest/dbt/language rows above.
+resource "google_service_account_iam_member" "deploy_prod_act_as_alert_router" {
+  provider           = google.prod
+  service_account_id = google_service_account.osp_alert_router_prod.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${google_service_account.osp_deploy_prod.email}"
+}
