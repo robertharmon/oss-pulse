@@ -9,6 +9,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "osp-alerting",
     "osp-ingest",
     "osp-killswitch",
     "osp-language",
@@ -1331,6 +1332,11 @@ wheels = [
 ]
 
 [[package]]
+name = "osp-alerting"
+version = "0.0.0"
+source = { editable = "alerting_router" }
+
+[[package]]
 name = "osp-ingest"
 version = "0.0.0"
 source = { editable = "ingest" }
@@ -1383,6 +1389,7 @@ dev = [
     { name = "dbt-bigquery" },
     { name = "dbt-core" },
     { name = "mypy" },
+    { name = "osp-alerting" },
     { name = "osp-ingest" },
     { name = "osp-killswitch" },
     { name = "osp-language" },
@@ -1400,6 +1407,7 @@ dev = [
     { name = "dbt-bigquery", specifier = ">=1.9,<1.10" },
     { name = "dbt-core", specifier = ">=1.9,<1.10" },
     { name = "mypy", specifier = ">=1.13" },
+    { name = "osp-alerting", editable = "alerting_router" },
     { name = "osp-ingest", editable = "ingest" },
     { name = "osp-killswitch", editable = "killswitch" },
     { name = "osp-language", editable = "language_lookup" },
