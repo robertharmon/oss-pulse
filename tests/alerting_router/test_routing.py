@@ -220,8 +220,38 @@ def test_format_started_at_string_epoch_renders_iso_utc() -> None:
 
 @pytest.mark.parametrize(
     "bogus",
-    [None, "not-a-number", {"k": "v"}, [], object()],
-    ids=["none", "non-numeric-string", "dict", "list", "object"],
+    [None, "not-a-number", {"k": "v"}, [], object(), True, False],
+    ids=[
+        "none",
+        "non-numeric-string",
+        "dict",
+        "list",
+        "object",
+        "bool-true",
+        "bool-false",
+    ],
 )
 def test_format_started_at_non_numeric_returns_unknown(bogus: Any) -> None:
+    # bool is a subclass of int in Python, so without an explicit
+    # `isinstance(epoch, bool)` guard, `True` would render as epoch 1
+    # ("1970-01-01T00:00:01+00:00") instead of "(unknown)". Lock the guard.
     assert _format_started_at(bogus) == _UNKNOWN
+
+
+# -----------------------------------------------------------------------------
+# reshape_alert_to_discord — non-dict top-level payload (never raises)
+# -----------------------------------------------------------------------------
+
+
+def test_reshape_non_dict_payload_returns_all_unknown() -> None:
+    """Docstring promises "raises nothing" on malformed inputs. A
+    non-dict top-level payload must not blow up on ``.get`` — the
+    ``isinstance(alert_payload, dict)`` guard in ``_extract_incident``
+    is what prevents it. Lock the guard: a non-dict in produces a
+    routable ``{"content": ...}`` out.
+    """
+    out = reshape_alert_to_discord(None)  # type: ignore[arg-type]
+    assert set(out.keys()) == {"content"}
+    content = out["content"]
+    assert content.startswith("❓")
+    assert _UNKNOWN in content
