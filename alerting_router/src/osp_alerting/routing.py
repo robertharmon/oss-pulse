@@ -102,18 +102,23 @@ _STATE_PREFIXES: dict[str | None, str] = {
 def _extract_incident(alert_payload: Any) -> dict[str, Any]:
     """Return the dict to read incident fields from.
 
-    Three cases, in order: payload has a dict ``incident`` key → use it;
-    payload is a dict with fields at the top level → use it; anything
-    else (non-dict payload, dict with non-dict incident) → empty dict,
-    and every field extracted downstream falls back to ``_UNKNOWN``.
+    Two branches:
+    - **Non-dict payload** (e.g. ``None``, a string) → empty dict, and
+      every field extracted downstream falls back to ``_UNKNOWN``.
+    - **Dict payload** → use ``payload["incident"]`` if it's a dict;
+      otherwise (missing key, ``incident: null``, ``incident: []``, or
+      any other non-dict value) fall through and use ``payload`` itself
+      as the incident. The fallback covers Google's "fields at the top
+      level during test delivery" case, and makes the rest of the
+      reshape find ``None`` on every key when the value really is
+      malformed — which the ``_extract_str`` / ``_format_started_at``
+      helpers already map to ``_UNKNOWN``.
     """
     if not isinstance(alert_payload, dict):
         return {}
     incident = alert_payload.get("incident")
     if isinstance(incident, dict):
         return incident
-    # No `incident` key, or its value is a non-dict — treat the top
-    # level as the incident.
     return alert_payload
 
 
