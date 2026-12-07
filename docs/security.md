@@ -168,6 +168,11 @@ has (access matrix §6). Its rules:
 
 ### 3.2 The GitHub token for the language lookup
 
+The usage shape is pinned by
+[ADR 0006](adr/0006-language-lookup.md) §1 (weekly, by
+`osp-language-prod`). This section covers the token itself: who issues
+it, where it lives, rotation, and its dev posture.
+
 Contract §8 left open which account issues it. Decision:
 - **The author's GitHub account issues it,** as a fine-grained token with
   **no repository permissions**. Every GitHub token can read public
@@ -293,3 +298,4 @@ new credential is added, or after any SEV1.
 | 2026-11-18 | Review fixes: bot web login and Streamlit's write-access trust model (§3.1); removal requests now use a suppression list (§2.2); dashboard's real read scope; Slack webhook moved to an environment secret; language token issued by the author, dev never uses it; rotation tracking (§3.4); known risk of sharing the author's machine (§4.1); supply-chain pins enforced; GitHub Actions logs are public. |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): §3 credential inventory drops the bot Google login, bot GitHub password/2FA, and bot classic token rows. §3.1 Streamlit trust-model paragraph rewritten (no bot GitHub identity to reach the app). §3.2 language token: author is the only option. §3.4 drops the bot-token rotation and bot-Gmail forwarding. §4 GitHub audit row covers the author only. §5 updated: no GCP login on the agent machine; GitHub login still there, limited by `main`'s approval rule. |
 | 2026-12-01 | §3.1: `iam.serviceAccountKeyExpiryHours` org policy measured unavailable on dev (personal Google account, no attached organization — [ADR 0005](adr/0005-personal-google-account.md)). Dashboard key's 90-day manual rotation is the only expiry guard until re-measurement at prod cutover. |
+| 2026-12-07 | §3.2 cross-references [ADR 0006](adr/0006-language-lookup.md) for the token's usage shape (weekly, `osp-language-prod`). Token policy itself unchanged. |

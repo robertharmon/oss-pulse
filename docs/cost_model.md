@@ -239,8 +239,9 @@ freshness target. Raw keeps its 2h freshness, because ingest stays hourly.
 |---|---|---|
 | Prod daily build | ~57 GB | ~111 GB |
 | Dashboard (§8.4: each mart's latest partition, loaded once, cached) | ~1 GB | ~1 GB |
+| Language lookup ([ADR 0006](adr/0006-language-lookup.md)): weekly `SELECT DISTINCT` on 90 partitions of `fct_events`, plus one `CREATE OR REPLACE` per run (~4 runs/month) | ~2 GB | ~5 GB |
 | Dev and CI (fixture builds, roughly 4 runs × ~0.5 GB per PR, ~20 PRs/month) | ~40 GB | ~40 GB |
-| **Total** | **~100 GB (9%)** | **~150 GB (14%)** |
+| **Total** | **~100 GB (10%)** | **~157 GB (15%)** |
 
 ### 4.4 Design rules that follow
 
@@ -362,11 +363,11 @@ the difference between 6.5 GB and 10.1 GB in the bucket.
 
 | Service | Expected use | Share of free | Notes |
 |---|---|---|---|
-| Cloud Run | Ingest: 730 runs × ~20 s. dbt: 30 × ~5 min. Kill switch: ~0. ≈ 24,000 vCPU-s, 1 GiB each | ~13% | Runtimes are estimates; §9 measures ingest |
-| Cloud Scheduler | 2 prod jobs (hourly ingest, daily dbt). **No dev jobs.** | 2 of 3 | A third job is the last free one. Paused jobs still count. |
-| Secret Manager | Prod: Slack webhook record, plus a GitHub token if the language lookup (contract §5.7, option A) is chosen. Dev: none (access matrix §3). | ≤2 of 6 versions | Old versions count while enabled: destroy them on rotation |
+| Cloud Run | Ingest: 730 runs × ~20 s. dbt: 30 × ~5 min. Language lookup: ~4 runs × up to 60 min, API-bound (sleeps on rate limits). Kill switch: ~0. ≈ 38,000 vCPU-s | ~20% | Runtimes are estimates; §9 measures ingest; language-lookup runtime measured at cutover |
+| Cloud Scheduler | 3 prod jobs (hourly ingest, daily dbt, weekly language lookup per [ADR 0006](adr/0006-language-lookup.md)). **No dev jobs.** | **3 of 3** | Free tier full. A 4th job would cost $0.10/month. Paused jobs still count. |
+| Secret Manager | Prod: Slack webhook record and the GitHub token for the language lookup ([ADR 0006](adr/0006-language-lookup.md)). Dev: none (access matrix §3). | 2 of 6 versions | Old versions count while enabled: destroy them on rotation |
 | Cloud Build | `--source` deploys after cutover, ~5 min each | <10% | — |
-| Artifact Registry | Buildpack images for ingest and dbt (sizes unmeasured; Python + `dbt-bigquery` + `pyarrow` likely several hundred MB each), plus the kill-switch function's image in each project | Likely over 0.5 GB | Terraform creates `cloud-run-source-deploy` itself, with a **keep-2-newest cleanup policy**, so `--source` doesn't auto-create it without one. The kill switch's `gcf-artifacts` repo is auto-created and needs the same policy added after its first deploy. Expected overage $0.01–0.10/month. |
+| Artifact Registry | Buildpack images for ingest, dbt and the language-lookup job ([ADR 0006](adr/0006-language-lookup.md); sizes unmeasured, each likely several hundred MB), plus the kill-switch function's image in each project | Likely over 0.5 GB | Terraform creates `cloud-run-source-deploy` itself, with a **keep-2-newest cleanup policy**, so `--source` doesn't auto-create it without one. The kill switch's `gcf-artifacts` repo is auto-created and needs the same policy added after its first deploy. Expected overage $0.02–0.20/month (ADR 0006 adds a third image). |
 | Cloud Logging | Tens of MB/month | <1% | Don't log per event |
 | Pub/Sub | Budget notifications, KB/month | ~0% | — |
 | GCS operations | ~730 writes + load reads per month, plus dev | <20% | — |
@@ -499,3 +500,4 @@ if:
 | 2026-12-03 | §2.1 added: dev-spike results for §9 item 4. BigQuery loads Zstandard Parquet (confirmed) and rejects NULLs into a REQUIRED column (confirmed, `400 Required field n cannot be null`). §9 item 4 struck through as done. |
 | 2026-12-03 | §2.1 extended: dev-spike partial result for §9 item 2. `dbt build --empty` on the scalar-only `hello_world` billed 0 bytes. The 10 MB-minimum question for real-source models is deferred to M3 (needs ingest's raw tables). |
 | 2026-12-04 | §2.2 added: local ingest runtime and memory for one hour (`2026-12-04-21`). 130 MiB peak, 2.3–2.5 s wall; GE is 44% of total. Partial satisfaction of §9 item 5; Cloud Run number waits for the cutover. |
+| 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §3 Scheduler row updated to 3 of 3 (adds the weekly language-lookup job); §4.3 adds a ~2 GB/month row for the lookup's weekly `SELECT DISTINCT` + `CREATE OR REPLACE`, and totals re-sum (~100 GB Nov, ~157 GB Oct-high, still well under the 1 TiB free tier); §6 Cloud Run row widens to include the lookup's ~4 runs/month; §6 Artifact Registry row names a third image, raising the expected overage to $0.02–0.20/month; §6 Secret Manager row makes the GitHub token concrete. |

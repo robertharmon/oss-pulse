@@ -58,6 +58,7 @@ numeric ID, `1406578436` (owner ID `1310922`), not its name.
 | dbt SA | `serviceAccount:osp-dbt-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Run dbt job runtime |
 | Scheduler SA | `serviceAccount:osp-scheduler-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Scheduler's identity when invoking ingest (hourly) and dbt (daily) |
 | Dashboard SA | `serviceAccount:osp-dashboard-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Streamlit Community Cloud app |
+| Language-lookup SA | `serviceAccount:osp-language-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Run language-lookup job runtime ([ADR 0006](adr/0006-language-lookup.md)) |
 | Build SA | `serviceAccount:osp-build-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Build when building the services from source |
 | Terraform plan SA | `serviceAccount:osp-tf-plan-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | `terraform plan` in the `prod-plan` GitHub Environment |
 | Terraform apply SA | `serviceAccount:osp-tf-apply-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | `terraform apply` in the `prod-apply` GitHub Environment |
@@ -172,6 +173,10 @@ Condition):
 | `serviceAccount:osp-dbt-prod@…` | `project:oss-pulse-<yyyy>` | `roles/bigquery.jobUser` | - | dbt runs queries. |
 | `serviceAccount:osp-scheduler-prod@…` | `run-job:oss-pulse-<yyyy>/us-central1/osp-ingest-prod` | `roles/run.invoker` | - | The hourly ingest trigger. Runs the job; can't pass overrides. |
 | `serviceAccount:osp-scheduler-prod@…` | `run-job:oss-pulse-<yyyy>/us-central1/osp-dbt-prod` | `roles/run.invoker` | - | The daily dbt build trigger (`docs/cost_model.md` §8.1). Ingest no longer invokes dbt. |
+| `serviceAccount:osp-scheduler-prod@…` | `run-job:oss-pulse-<yyyy>/us-central1/osp-language-prod` | `roles/run.invoker` | - | The weekly language-lookup trigger ([ADR 0006](adr/0006-language-lookup.md) §1). |
+| `serviceAccount:osp-language-prod@…` | `secret:oss-pulse-<yyyy>/osp_github_token` | `roles/secretmanager.secretAccessor` | - | Read the GitHub token ([`docs/security.md`](security.md) §3.2) to authenticate the REST API lookups. |
+| `serviceAccount:osp-language-prod@…` | `dataset:oss-pulse-<yyyy>.osp_analytics_prod` | `roles/bigquery.dataEditor` | - | Write the `repo_primary_language` cache table and its staging twin; read `fct_events` to compute the repo set ([ADR 0006](adr/0006-language-lookup.md) §2, §3). **Dataset-level, not table-level:** matches the pattern already used for `osp-dbt-prod` and `osp-ingest-prod`, and BigQuery table-level IAM adds operational complexity (grants have to be re-applied when the staging twin is recreated each run). ADR 0006's "or table-level if tighter" was aspirational; tightened scope can land as a hardening PR after cutover if the audit log shows the dataset-level grant writing anything beyond its two tables. |
+| `serviceAccount:osp-language-prod@…` | `project:oss-pulse-<yyyy>` | `roles/bigquery.jobUser` | - | Run the `SELECT DISTINCT` on `fct_events`, load jobs, and the `CREATE OR REPLACE` swap. |
 | `serviceAccount:osp-dashboard-prod@…` | `dataset:oss-pulse-<yyyy>.osp_analytics_prod` | `roles/bigquery.dataViewer` | - | Read the marts. Can't see raw or staging. The dataset also holds `fct_events` and the dimensions; all public data, so a marts-only dataset isn't worth it (`docs/security.md` §3.1). |
 | `serviceAccount:osp-dashboard-prod@…` | `project:oss-pulse-<yyyy>` | `roles/bigquery.jobUser` | - | A `SELECT` is a query job; read access alone can't run one. A per-user query quota caps this identity (§6). |
 | `serviceAccount:osp-build-prod@…` | `project:oss-pulse-<yyyy>` | `roles/run.builder` | - | Cloud Build runs as this identity to build images from source. Replaces the Compute Engine default service account, which gets broad `editor` by default. |
@@ -179,6 +184,7 @@ Condition):
 | `serviceAccount:osp-deploy-prod@…` | `project:oss-pulse-<yyyy>` | `roles/serviceusage.serviceUsageConsumer` | - | Required alongside `run.sourceDeveloper` for source deploys. |
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-ingest-prod` | `roles/iam.serviceAccountUser` | - | Deploy a service that runs *as* the ingest identity. |
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-dbt-prod` | `roles/iam.serviceAccountUser` | - | Same, for dbt. |
+| `serviceAccount:osp-deploy-prod@…` | `sa:osp-language-prod` | `roles/iam.serviceAccountUser` | - | Same, for the language-lookup job ([ADR 0006](adr/0006-language-lookup.md)). |
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-build-prod` | `roles/iam.serviceAccountUser` | - | Submit builds that run as the build identity. |
 | `serviceAccount:osp-tf-plan-prod@…` | `project:oss-pulse-<yyyy>` | `roles/viewer` | - | `plan` reads every resource's current state. Note that `viewer` includes reading BigQuery data, which is why this identity sits behind the `prod-plan` environment. |
 | `serviceAccount:osp-tf-plan-prod@…` | `project:oss-pulse-<yyyy>` | `roles/iam.securityReviewer` | - | `plan` must read IAM policies to diff them; `viewer` doesn't include that. |
@@ -234,8 +240,11 @@ which only the author merges into.
   validation. Still narrower than Google's `billing.admin` sample.
 - That `gcloud run deploy --source` accepts the custom build identity
   (`--build-service-account`) and its required logging setting.
-- The language-lookup job (data contract §5.7, option A), if chosen, adds
-  one `secretAccessor` grant on `osp_github_token`.
+- ~~The language-lookup job (data contract §5.7, option A), if chosen, adds
+  one `secretAccessor` grant on `osp_github_token`.~~ Done 2026-12-07 by
+  [ADR 0006](adr/0006-language-lookup.md): four grants on
+  `osp-language-prod` landed in §4.2, plus the Scheduler invoker row and
+  the deploy SA's `serviceAccountUser` row on it.
 
 ## 5. Resource view
 
@@ -254,6 +263,9 @@ disagree, §4 wins.
 | Secret `osp_slack_webhook_url` | author | author |
 | Cloud Run job `osp-ingest-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod`; replays and backfills by the author |
 | Cloud Run job `osp-dbt-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod` |
+| Cloud Run job `osp-language-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod` weekly ([ADR 0006](adr/0006-language-lookup.md)) |
+| BigQuery `osp_analytics_prod.repo_primary_language` | `osp-language-prod` | `osp-dbt-prod`; author; `osp-tf-plan-prod` (via `viewer`) |
+| Secret `osp_github_token` | author | `osp-language-prod`; author |
 
 ## 6. Credentials and controls outside IAM
 
@@ -292,6 +304,7 @@ disagree, §4 wins.
 
 | Date | Change |
 |---|---|
+| 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §2 adds `osp-language-prod` principal; §4.2 adds five rows (`secretAccessor` on `osp_github_token`, `dataEditor` on `osp_analytics_prod`, project-level `jobUser`, Scheduler's `run.invoker` on the new run-job, and deploy SA's `serviceAccountUser` on it); §5 adds the run-job, the cache table, and the `osp_github_token` secret rows. "Pending" bullet struck through. **Note:** the deploy SA row isn't on ADR 0006's enumerated four-item follow-up list, but matches the mechanical pattern already in use for `osp-ingest-prod` and `osp-dbt-prod` — without it, `--source` deploys of the new job would fail. |
 | 2026-12-04 | §4.1/§4.2: `roles/serviceusage.serviceUsageConsumer` added to both kill-switch SAs; confirmation note updated from three grants to four. Matches the deploy script, which now applies all four grants on first create (Session 09 incident). |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): removed bot Google account principal and its `serviceAccountTokenCreator` grant on `osp-builder-dev`; §6 bot-token/`gcloud`-login rows replaced by author-login rows; preamble and §3/§4.1 updated to say the author runs builder-side dev commands. No Terraform changes. |
 | 2026-11-18 | ADR 0003: ingest and dbt are Cloud Run jobs; `run-job:` scope type added; Scheduler's grants move to the jobs. |

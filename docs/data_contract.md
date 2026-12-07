@@ -402,7 +402,7 @@ across both tables).
 | FM-13 | **Load that would expire on arrival, or a replay too old to rebuild** | Before loading, ingest reads the target table's partition expiration (`tables.get`, free). An hour that would already be expired, or, for `trigger=replay`, a day whose first hour is more than 70 hours old (raw keeps 72; 2 hours' margin for the rebuild) | Ingest refuses with a clear error instead of loading rows that would vanish or a day that can no longer be rebuilt whole. Use the backfill path ([ADR 0003](adr/0003-ingest-and-build-as-cloud-run-jobs.md) §3). |
 | FM-14 | **Rows don't reconcile at ingest** | `lines_read` ≠ `parquet_rows` (checked before the load), or `parquet_rows` ≠ `rows_loaded` (after) | The attempt is recorded `failed` and logs `ERROR`. A mismatch before the load stops it; rows from a mismatch after the load stay in raw, but staging ignores them (§4.2), and the next attempt's `WRITE_TRUNCATE` replaces them. |
 | FM-15 | **BigQuery quota exceeded** | `quotaExceeded` on a query | The build fails and logs `ERROR`. It isn't retried before the quota resets (midnight Pacific). Ingest is unaffected (loads aren't queries). The day is caught up by the next build (§1). |
-| FM-16 | **Language lookup fails or is rate-limited** | GitHub API 403/429/5xx | *Pending: spec in the M4 language ADR.* Intended handling: repos keep their last known language, or NULL (`(unknown)`), are retried next run, and the dbt build never fails because of it. |
+| FM-16 | **Language lookup fails or is rate-limited** | GitHub API 403/429/5xx, or per-repo 404 (deleted/private), or job crash (OOM, timeout, missing token) | **Per-repo errors never fail the run:** 404 writes a cache row with `primary_language = NULL` and `not_found = TRUE`; 403/429 exit the current run cleanly, logging `WARNING`; 5xx retries the repo up to 3× in-run, then skips. **The run itself fails only on token-missing / invalid or a job crash,** which logs `ERROR` and alerts. The dbt build never fails because of it: repos without a fresh cache row keep their last known language or NULL (`(unknown)`), §5.4. Spec: [ADR 0006](adr/0006-language-lookup.md) §5. |
 | FM-17 | **Hour loaded after its day was built** (a late hour 23, a replay) | A success in `raw_ingest_audit` newer than the day's last successful build | The next daily build rebuilds that day (§1). Nothing is lost while the day is still in raw (FM-13 guards the edge). |
 | FM-18 | **Ingest killed mid-attempt** (timeout, out of memory) | Cloud Run logs the crash; the attempt leaves no audit row | Cloud Run's crash log is an `ERROR`, which alerts. The hour has no success, so the next run retries it (§3.3 rule). Any rows it loaded are ignored by staging (no success row). |
 | FM-19 | **dbt build fails or times out** | Non-zero exit or the job's task timeout | Logs `ERROR`, which alerts. Marts stay at their last good state. The day is caught up by the next build (§1); a fix goes through a PR (RUNBOOK §3.3). |
@@ -583,19 +583,44 @@ from the feed. README wording drift tracked in §8.)
 
 ### 5.7 Where `primary_language` comes from
 
-`dim_repos.primary_language` is the main unknown in the mart contracts
-above — GH Archive events don't carry language. Two options, chosen at
-`dim_repos` build time:
+`dim_repos.primary_language` is not in GH Archive's events. It's
+populated from a weekly GitHub REST API lookup run by its own
+Cloud Run job, as decided in
+[ADR 0006](adr/0006-language-lookup.md). The lookup writes a dedicated
+cache table and `dim_repos` reads it as a source — dbt doesn't call
+APIs, and nothing other than the lookup writes `dim_repos`'s
+language column.
 
-- **Option A (default): GitHub REST API lookup**, one call per repo
-  per week, cached in `dim_repos`. Needs a GitHub token in Secret
-  Manager; rate-limited to 5000/hour authenticated.
-- **Option B (fallback if rate limits bite): leave `primary_language`
-  NULL** and let the mart group NULLs as `(unknown)`. The dashboard
-  still works, with an "unknown" slice in each chart.
+**The cache: `osp_analytics_<env>.repo_primary_language`.**
 
-Which option is live is recorded in the first dbt PR that lands
-`dim_repos`. Changing it is a contract-affecting change (§7).
+- **Grain:** one row per `repo_id`.
+- **Writer:** `osp-language-prod` (ADR 0006 §1), via load jobs plus one
+  `CREATE OR REPLACE` atomic swap per run. Never DML.
+- **Reader:** dbt, as a BigQuery source. `dim_repos` left-joins it on
+  `repo_id` and takes `primary_language` through; a repo with no cache
+  row stays NULL.
+- **Retention:** keep.
+- **Columns:**
+
+  | Column | Type | Nullable | Notes |
+  |---|---|---|---|
+  | `repo_id` | INT64 | No | PK. |
+  | `primary_language` | STRING | Yes | GitHub's `language`. NULL = "unknown" or "repo deleted / private". |
+  | `fetched_at` | TIMESTAMP | No | When the row was last written. |
+  | `http_status` | INT64 | No | Last response code (200, 404, 403, 429, 5xx). |
+  | `not_found` | BOOL | No | True iff the last response was 404. |
+
+- **Tests:** `not_null` and `unique` on `repo_id`; `not_null` on
+  `fetched_at`, `http_status`, `not_found`.
+
+**Per-repo fallback.** A repo without a cache row (new repos, or ones
+the lookup hasn't reached yet because rate limits ran it short) keeps
+`primary_language = NULL`. The language-split marts group NULL as
+`(unknown)`, as in §5.4. This replaces the "Option B" wording that
+previously described a project-wide fallback.
+
+Changing the cache's columns, writer, or retention is a
+contract-affecting change (§7).
 
 ---
 
@@ -724,8 +749,13 @@ Known gaps this doc doesn't yet answer. Each is tracked for later.
   honored by hand.
 - **GitHub token for language lookup (§5.7).** Resolved 2026-11-18 in
   [`security.md`](security.md) §3.2: a no-permission fine-grained token
-  from the bot account, one-year expiry, in prod Secret Manager. Whether
-  option A is used at all is still decided when `dim_repos` is built.
+  from the author's account ([ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md)),
+  one-year expiry, in prod Secret Manager.
+- **Language-lookup design (§5.7 and FM-16).** Resolved 2026-12-07 by
+  [ADR 0006](adr/0006-language-lookup.md): separate Cloud Run job on a
+  weekly Monday 02:00 UTC schedule, writes to the
+  `repo_primary_language` cache table via load jobs + atomic swap, dbt
+  reads it as a source.
 
 ---
 
@@ -746,3 +776,4 @@ Known gaps this doc doesn't yet answer. Each is tracked for later.
 | 2026-11-18 | Review fixes to the same-day additions: retry/alert rule split into availability vs content failures, with precedence; raw loses its `unique` test (staging dedupes; FM-09 makes per-day dedupe complete); staging reads only each hour's latest successful attempt, and drops rows by suppression → range → duplicate in that order; the build's window (§1) includes catch-up days; CI turns expiration off; FM-17…FM-20 added (late hour after build, killed ingest, failed build, dashboard); FM-07 alerts without freezing marts; FM-13 cutoff is per day; FM-14 checks before and after the load; FM-16 pending; R-01, R-02, R-06 and R-07 corrected; M-01 checksum excludes load columns; M-02 constraints; gini formula pinned; windows inclusive. |
 | 2026-11-18 | §3.2: scheduler-margin note no longer cites architecture §4.2 (the minute is the ingest ADR's to pick). |
 | 2026-11-18 | Applied ADR 0003: build window capped at 4 eligible catch-up days (§1); `raw_gharchive_events_backfill` (§4.1); `stg_events` becomes a view (§4.2); FM-13 generalized to any load that would expire on arrival; FM-07/FM-19 say job; R-07's given-up counts any trigger; §8 scheduler offset and backfill window resolved. |
+| 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §5.7 rewritten around the `repo_primary_language` cache table (dedicated writer, dbt reads as source, per-repo NULL fallback replaces project-wide "option B"). FM-16 (§4.6) replaces its *pending* line with the concrete routing rule: per-repo errors never fail the run; only token-missing or job crash alerts. §8 adds a resolved-item entry for the ADR. |

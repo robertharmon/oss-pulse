@@ -9,10 +9,13 @@ FM-13
 FM-14
 FM-18
 
-# dbt and operations, roadmap M4 (FM-15, FM-19) and M6 (FM-20)
+# dbt and operations, roadmap M4 (FM-15, FM-16, FM-19) and M6 (FM-20)
 FM-07
 FM-11
 FM-15
+# FM-16 came off *pending* with ADR 0006 (2026-12-07); its test lands with
+# the language_lookup/ package (roadmap M4 sub-item (a)).
+FM-16
 FM-17
 FM-19
 FM-20
