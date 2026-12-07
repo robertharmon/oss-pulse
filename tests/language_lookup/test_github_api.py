@@ -104,6 +104,25 @@ def test_parse_response_200_json_array_not_object_raises() -> None:
         parse_response(200, _HEADERS_OK, body)
 
 
+@pytest.mark.parametrize(
+    ("body", "scenario"),
+    [
+        (b'{"language": 123}', "number"),
+        (b'{"language": true}', "boolean"),
+    ],
+    ids=["number", "boolean"],
+)
+def test_parse_response_200_wrong_type_language_raises(
+    body: bytes, scenario: str
+) -> None:
+    """Contract §5.7: primary_language is str or None. A number or
+    boolean under the ``language`` key must raise ValueError; otherwise
+    non-string values would flow through into CacheRow.
+    """
+    with pytest.raises(ValueError):
+        parse_response(200, _HEADERS_OK, body)
+
+
 # -----------------------------------------------------------------------------
 # parse_response — 404
 # -----------------------------------------------------------------------------

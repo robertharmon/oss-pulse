@@ -233,3 +233,32 @@ def test_prioritize_output_length_matches_input_length() -> None:
     result = prioritize(candidates, cache_snapshot=snapshot, now=_NOW)
     assert len(result) == len(candidates)
     assert set(result) == set(candidates)
+
+
+def test_prioritize_boundary_exactly_14_days_is_stale() -> None:
+    """ADR 0006 §3: the 14-day boundary is inclusive — a row whose
+    ``fetched_at`` is exactly 14 days before ``now`` lands in bucket
+    (b) stale, not bucket (c) routine.
+    """
+    snapshot: dict[int, CacheRow] = {
+        42: _cache_row(repo_id=42, fetched_at=_NOW - timedelta(days=14)),
+    }
+    result = prioritize([42], cache_snapshot=snapshot, now=_NOW)
+    # Single repo, bucket (b) — position 0.
+    assert result == [42]
+
+
+def test_prioritize_boundary_exactly_7_days_is_routine() -> None:
+    """ADR 0006 §3: the 7-day boundary is inclusive — a row whose
+    ``fetched_at`` is exactly 7 days before ``now`` lands in bucket
+    (c) routine, not bucket (d) not-yet-due.
+    """
+    snapshot: dict[int, CacheRow] = {
+        # id 42 at exactly 7 days: should be (c) routine.
+        42: _cache_row(repo_id=42, fetched_at=_NOW - timedelta(days=7)),
+        # id 99 at 1 day: should be (d) not-yet-due, sorts after.
+        99: _cache_row(repo_id=99, fetched_at=_NOW - timedelta(days=1)),
+    }
+    result = prioritize([42, 99], cache_snapshot=snapshot, now=_NOW)
+    # (c) before (d): routine id 42 then not-yet-due id 99.
+    assert result == [42, 99]
