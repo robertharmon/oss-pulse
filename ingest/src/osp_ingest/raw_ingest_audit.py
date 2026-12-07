@@ -41,17 +41,35 @@ _UTC_US = pa.timestamp("us", tz="UTC")
 # AUDIT_SCHEMA is the BigQuery-facing schema for raw_ingest_audit
 # (data_contract.md §4.5). REQUIRED (``nullable=False``) matches the
 # contract's non-nullable columns; the load job rejects nulls there.
-# Stubs commit: empty placeholder so the schema tests fail red;
-# populated in the implementation commit.
-AUDIT_SCHEMA: pa.Schema = pa.schema([])
+AUDIT_SCHEMA: pa.Schema = pa.schema(
+    [
+        pa.field("ingest_run_id", pa.string(), nullable=False),
+        pa.field("event_hour", _UTC_US, nullable=False),
+        pa.field("trigger", pa.string(), nullable=False),
+        pa.field("attempt_number", pa.int64(), nullable=False),
+        pa.field("started_at", _UTC_US, nullable=False),
+        pa.field("finished_at", _UTC_US, nullable=False),
+        pa.field("outcome", pa.string(), nullable=False),
+        pa.field("failure_mode", pa.string(), nullable=True),
+        pa.field("http_status", pa.int64(), nullable=True),
+        pa.field("bytes_downloaded", pa.int64(), nullable=True),
+        pa.field("lines_read", pa.int64(), nullable=True),
+        pa.field("parquet_rows", pa.int64(), nullable=True),
+        pa.field("rows_loaded", pa.int64(), nullable=True),
+        pa.field("gcs_uri", pa.string(), nullable=True),
+        pa.field("bq_load_job_id", pa.string(), nullable=True),
+        pa.field("error_message", pa.string(), nullable=True),
+    ]
+)
 
 
 # Failure modes whose scheduled retries are part of normal operation
 # (data_contract.md §3.3). First and second occurrence log WARNING, the
 # third ERROR. Content failures (FM-06/09/12) and pipeline failures are
 # not on this list — they log ERROR on the first attempt.
-# Stubs commit: empty placeholder; populated in the implementation commit.
-AVAILABILITY_FAILURE_MODES: frozenset[str] = frozenset()
+AVAILABILITY_FAILURE_MODES: frozenset[str] = frozenset(
+    {"FM-01", "FM-03", "FM-04", "FM-05"}
+)
 
 
 @dataclass(frozen=True)
@@ -101,7 +119,24 @@ def build_audit_row(
 
     Spec: data_contract.md §4.5 (column semantics).
     """
-    raise NotImplementedError
+    return AuditRow(
+        ingest_run_id=result.ingest_run_id,
+        event_hour=result.expected_hour,
+        trigger=result.trigger,
+        attempt_number=attempt_number,
+        started_at=result.started_at,
+        finished_at=result.finished_at,
+        outcome=result.outcome,
+        failure_mode=result.failure_mode,
+        http_status=http_status,
+        bytes_downloaded=result.bytes_downloaded,
+        lines_read=result.lines_read,
+        parquet_rows=result.parquet_rows,
+        rows_loaded=rows_loaded,
+        gcs_uri=result.gcs_uri,
+        bq_load_job_id=bq_load_job_id,
+        error_message=result.error_message,
+    )
 
 
 def compute_attempt_number(
@@ -128,7 +163,18 @@ def compute_attempt_number(
     the 3rd failed attempt (§3.3); this function reports the count
     truthfully regardless.
     """
-    raise NotImplementedError
+    if trigger != "schedule":
+        return 1
+    ordered = sorted(prior_attempts, key=lambda r: r.started_at)
+    failures_since_success = 0
+    for row in ordered:
+        if row.trigger != "schedule":
+            continue
+        if row.outcome == "success":
+            failures_since_success = 0
+        else:
+            failures_since_success += 1
+    return failures_since_success + 1
 
 
 def log_outcome(row: AuditRow, logger: logging.Logger) -> None:
@@ -149,4 +195,29 @@ def log_outcome(row: AuditRow, logger: logging.Logger) -> None:
     ``extra`` fields, so Cloud Logging's log-based alert policy can
     filter by them without parsing the text.
     """
-    raise NotImplementedError
+    if row.outcome == "success":
+        level = logging.INFO
+    elif (
+        row.trigger == "schedule"
+        and row.failure_mode in AVAILABILITY_FAILURE_MODES
+        and row.attempt_number <= 2
+    ):
+        level = logging.WARNING
+    else:
+        level = logging.ERROR
+    logger.log(
+        level,
+        "ingest %s: %s (attempt %d, %s)",
+        row.outcome,
+        row.failure_mode or "ok",
+        row.attempt_number,
+        row.trigger,
+        extra={
+            "hour": row.event_hour,
+            "trigger": row.trigger,
+            "attempt_number": row.attempt_number,
+            "outcome": row.outcome,
+            "failure_mode": row.failure_mode,
+            "ingest_run_id": row.ingest_run_id,
+        },
+    )
