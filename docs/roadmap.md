@@ -221,7 +221,20 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
   `contract: enforced`, follow contract §1's retention and
   `full_refresh: false`, apply `actor_suppressions`, and label their jobs
   (cost model §10).
-- [ ] **Language lookup** (§4.2). An ADR first, then the build.
+- [~] **Language lookup** (§4.2). An ADR first, then the build.
+  **ADR done 2026-12-07 ([ADR 0006](adr/0006-language-lookup.md), PR #85).**
+  Build splits into three pieces:
+  - [ ] **(a) `language_lookup/` Python package + unit tests.** Buildable
+    now: pure functions (API-response parsing, rate-limit pacing,
+    priority sort, cache-row builder) and the BQ adapter's seams, all
+    unit-testable against recorded fixtures + a mock BigQuery client. No
+    dev BigQuery dependency.
+  - [ ] **(b) BQ swap integration.** Load jobs to staging, `CREATE OR REPLACE`
+    swap, `SELECT DISTINCT` over `fct_events` to build the repo set.
+    Needs dev BigQuery.
+  - [ ] **(c) Terraform.** `osp-language-prod` SA and grants, the Cloud
+    Run job, the Scheduler job, `osp_github_token` secret shell, the
+    cache table. Lands with the rest of M5's Terraform work.
 - [ ] **B11 verifiers landing with their targets** (deferred from M2):
   contract ↔ `schema.yml` structured diff; `full_refresh: false` scanner
   on every incremental model's `schema.yml` (cost model §7); and the
@@ -394,3 +407,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-04 | M3 Great Expectations bullet ticked (`[x]`) after PR #75's `validate_batch`. M3 s1+s2 bullet's "local runtime and memory" sub-bullet satisfied for s1 locally in cost_model §2.2 (hour `2026-12-04-21`: 130 MiB peak, 2.3–2.5 s wall; GE is 44% of total). The sub-bullet's Cloud Run number still waits for the cutover, and s2 still waits for dev BigQuery, so the top-level `[ ]` stays. |
 | 2026-12-04 | M3 red-team round ticked (`[x]`). 6 attempts on s1, 5 no-break, 1 genuine finding on FM-06 (nested-null in required sub-fields slips past `validate_batch`). Adversarial tests under `tests/adversarial/`; the breaking test is `xfail(strict=True)` and its fix PR will flip it to `xpass` and remove the marker. |
 | 2026-12-07 | M3 `raw_ingest_audit` bullet marked `[~]` after PR #83 (Session 12): pure logic (`AUDIT_SCHEMA`, `AuditRow`, `build_audit_row`, `compute_attempt_number`, `log_outcome`, `AVAILABILITY_FAILURE_MODES`) landed with 45 unit tests. BQ load-job wrapper and `tabledata.list` reader still wait on dev BigQuery. |
+| 2026-12-07 | M4 Language-lookup bullet marked `[~]` after PR #85 ([ADR 0006](adr/0006-language-lookup.md), accepted). Build split into three sub-items: (a) `language_lookup/` Python package + unit tests (buildable now), (b) BQ swap integration (needs dev BigQuery), (c) Terraform (lands with M5). |

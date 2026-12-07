@@ -101,14 +101,19 @@ are listed in §2 under "Infra".
              outside Terraform). CI failures on main/build/agentic → Slack
              through the `ci-alerts` GitHub environment's secret.
 
- Language:   a small lookup job fills dim_repos.primary_language from
-             GitHub's API (weekly refresh). Its design and schedule are
-             decided in the M4 language ADR.
+ Language:   a dedicated Cloud Run job (osp-language-prod), triggered by
+             a third Scheduler job on Mondays 02:00 UTC, calls GitHub's
+             REST API and writes osp_analytics_<env>.repo_primary_language
+             via load jobs + an atomic CREATE OR REPLACE swap. dbt reads
+             that cache table as a source for dim_repos.primary_language.
+             Per-repo errors (404, 403, 429, 5xx) write a cache row with
+             NULL language and never fail the run; only a missing token
+             or a job crash alerts. Design: ADR 0006.
 
  Infra:      Terraform defines prod's buckets, datasets, service accounts
-             and grants, empty secret shells, ingest and dbt on Cloud Run,
-             both Scheduler jobs, the alert policy, and the Artifact
-             Registry repo with its cleanup policy. Set up by hand by the
+             and grants, empty secret shells, ingest/dbt/language on
+             Cloud Run, all three Scheduler jobs, the alert policy, and
+             the Artifact Registry repo with its cleanup policy. Set up by hand by the
              author instead (docs/author_setup.md): the GCP projects and
              billing; budgets, the kill-switch function, its Pub/Sub topic
              and its billing grants; the BigQuery query quotas; the
@@ -142,7 +147,8 @@ that's a signal to re-read this section before writing it.
 | **Cloud Run: dbt** | Running `dbt build` for the build's window (yesterday plus catch-up days, contract §1), with every test, once a day. Whether it's a Cloud Run service or job is decided in the ingest ADR. | Scheduling. Reading GCS (it reads raw through BigQuery only). |
 | **BigQuery: `osp_staging_<env>`** | `stg_events`: each hour's latest successful attempt, with suppressed, out-of-range and duplicate rows dropped and counted, plus the extracted `payload_action`; kept 3 days. `stg_repos`, `stg_actors`. | Business metrics. |
 | **BigQuery: `osp_analytics_<env>`** | `fct_events` (one row per event with boolean flags, 400 days), `dim_repos` and `dim_actors` (kept), and the four marts that answer the README's questions. | Raw event text. |
-| **Language lookup** | Filling `dim_repos.primary_language` from GitHub's API. | Anything else. Details in the M4 language ADR. |
+| **Cloud Run: language lookup** (`osp-language-prod`) | Once a week, calling GitHub's REST API for every repo in the 90-day activity window and writing `osp_analytics_<env>.repo_primary_language` via load jobs + atomic swap. Per-repo failures fall back to NULL; only token-missing or job crash alerts. Design: [ADR 0006](adr/0006-language-lookup.md). | Writing `dim_repos` directly, calling any non-GitHub API, or running anywhere outside its own job. |
+| **BigQuery: `osp_analytics_<env>.repo_primary_language`** | A cache: one row per `repo_id` with `primary_language`, `fetched_at`, `http_status`, `not_found`. Kept. Read by dbt as a source so `dim_repos` can populate `primary_language`. Contract: §5.7. | Writes from anyone but the language-lookup job. |
 | **Streamlit app** | Four charts, one per mart. Loads each mart once per refresh, filters in pandas, caches an hour, shows "data unavailable" instead of a stack trace. | Transformation beyond chart-level filtering. If logic creeps in, it belongs in a mart. |
 | **Secret Manager** (prod) | The record copy of the Slack webhook, and the language lookup's GitHub token. | The dashboard key, which lives only in Streamlit's secrets (`security.md` §3.1). Non-secret config. |
 | **Cloud Logging + alert policy** | Turning any `ERROR` log from ingest or dbt into a Slack message. | Dashboards of ops metrics. |
@@ -338,3 +344,4 @@ Otherwise, re-read alongside ADR 0001 at its 2027-04-05 checkpoint.
 | 2026-11-18 | Drift fix (roadmap M1): hourly ingest plus a daily dbt build from its own Scheduler job; ingest no longer invokes dbt; Great Expectations in ingest; Zstandard Parquet; retention per table instead of "keep forever"; measured file sizes and publication time; no `PushEvent` in the trace; retries inside ingest, not Cloud Run or Scheduler; no Dockerfile story (DECISIONS §10); `raw_ingest_audit`, the language lookup and the kill switch added; security summary aligned with the access matrix (dbt never reads GCS, no reviewer identity, author is Owner, dashboard key in Streamlit secrets); pointers to the docs that now exist. |
 | 2026-11-18 | ADR 0003 applied: ingest and dbt are Cloud Run jobs; `stg_events` is a view; build window capped at 4 catch-up days. |
 | 2026-11-20 | §7 (security boundaries): under [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md), the agent machine has no GCP credentials. All GCP actions go through the author in Cloud Shell. |
+| 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §2 diagram's Language block rewritten — dedicated `osp-language-prod` Cloud Run job on a Monday 02:00 UTC Scheduler trigger, writes `repo_primary_language` via load jobs + swap, dbt reads as source; Infra now names three Scheduler jobs. §3 component table adds rows for the language Cloud Run job and the cache table. |
