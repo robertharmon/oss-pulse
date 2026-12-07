@@ -202,8 +202,9 @@ skeleton": all guardrails on, no content.
   - the failure-mode coverage script;
   - the executable-docs runner;
   - the `dbt build --empty` CI job;
-  - the docs ↔ code diff scripts (contract ↔ `schema.yml`, access matrix ↔
-    Terraform IAM);
+  - the docs ↔ code diff scripts (contract ↔ `schema.yml`; **access
+    matrix ↔ Terraform IAM deferred past v1 — see
+    `docs/roadmap.md` M5 B11 bullet**);
   - subagent definitions in `.claude/agents/`;
   - the lock hook;
   - the `build/agentic` ruleset and CODEOWNERS.
@@ -335,3 +336,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-12-07 | C4 (Terraform repo structure) closed. Session 13's PR #88 landed `terraform/` with versions / providers / variables / main / outputs; CI's `terraform-fmt` and `terraform-validate` jobs green. First C5 subject — raw-events buckets, prod + dev — landed in PR #89 the same day. |
 | 2026-12-07 | ADR 0007 cascade: Slack → Discord in C5 (secret shell name) and C7/C8 wording. Record secret now `osp_discord_webhook_url`; CI alert destination stays a webhook, just a different host. |
 | 2026-12-07 | C5 progressed 7 of 8 subjects (Session 14): datasets (#91), service accounts (#92), secret shells (#93), IAM + WIF (#96), Cloud Run jobs + Scheduler (#97), Artifact Registry (#98). Remaining: 6b kill-switch Terraform migration and 8 Cloud Logging alert policy + Discord router. |
+| 2026-12-07 | B11 M5-deferred verifier trio (access matrix ↔ Terraform, retention / soft-delete / cleanup-policy, dev-dataset-expiration) deferred past v1. Process controls (matrix preamble, CODEOWNERS, author-reviews-every-PR) cover drift catching at solo-author scale. Full reasoning in `docs/roadmap.md` M5 B11 bullet. |

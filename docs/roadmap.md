@@ -271,11 +271,17 @@ approvals.
   `terraform test` on every PR. `plan` and `apply` against prod need prod
   to exist, so **they first run at the cutover**, through `prod-plan` and
   `prod-apply`.
-- [ ] **B11 verifiers landing with their targets** (deferred from M2):
+- [-] **B11 verifiers landing with their targets** (deferred from M2):
   access matrix ↔ Terraform diff; retention / soft-delete / cleanup-policy
   scanner (cost model §7); and a dev-dataset-expiration scanner
-  (ADR 0002 §1). Each gets a planted-bad-input drill and becomes a
-  required status check in `protect-build-agentic`.
+  (ADR 0002 §1). **Deferred past v1 (2026-12-07):** the matrix's own
+  preamble ("any change to §4 ships in the same PR as the Terraform
+  that implements it"), CODEOWNERS protection on `terraform/**` +
+  `docs/access_matrix.md`, and the author-reviews-every-PR posture
+  under ADR 0004 cover what these verifiers would catch at a
+  solo-author scale. Revisit if the project ever grows past one
+  author, or if drift between the matrix and Terraform is observed in
+  practice.
 
 **Needs the author:** CODEOWNERS approvals (all of `terraform/**`).
 
@@ -415,3 +421,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-07 | M5 opened: backlog C4 done (PR #88 — `terraform/` scaffold, two aliased providers, versions / variables pinned) and first C5 subject landed (PR #89 — raw-events buckets, prod + dev, 14d / 7d lifecycle, soft delete off). |
 | 2026-12-07 | [ADR 0007](adr/0007-discord-alerts.md) accepted: Slack → Discord as the alert destination. M7 Alerting bullet updated to name the Pub/Sub → Cloud Run → Discord-webhook transformer function the shim will require. |
 | 2026-12-07 | M5 C5 progressed 7 of 8 subjects (Session 14, PRs #91–#98): datasets, service accounts, secret shells, IAM + WIF, Cloud Run jobs + Scheduler, Artifact Registry + cleanup policy. Terraform now declares 69 Google resources. Remaining C5 subjects: 6b kill-switch Terraform migration and 8 Cloud Logging alert policy + Discord alert-router. |
+| 2026-12-07 | M5 B11-deferred verifier trio (access matrix ↔ Terraform diff, retention / soft-delete / cleanup-policy scanner, dev-dataset-expiration scanner) deferred past v1 and marked `[-]`. The matrix preamble + CODEOWNERS + author-reviews-every-PR cover drift catching at solo-author scale; the verifiers would add infrastructure that catches cases that haven't been happening. Revisit if a second author joins or if drift is observed in practice. |
