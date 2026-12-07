@@ -231,9 +231,11 @@ phase, the cloud account mirrors what the operating docs promise.
   state, versioned, lifecycle-protected. The one bucket Terraform doesn't
   manage. Done when: `terraform init` points at it.
 
-- [ ] **C4. Terraform repo structure** — `terraform/` with `main.tf`,
+- [x] **C4. Terraform repo structure** — `terraform/` with `main.tf`,
   `variables.tf`, `outputs.tf`, `providers.tf`, `versions.tf`. Done when:
-  `terraform fmt` and `terraform validate` pass in CI.
+  `terraform fmt` and `terraform validate` pass in CI. _Done 2026-12-07
+  (Session 13, PR #88). First C5 subject (raw-events buckets) landed
+  in PR #89 the same day._
 
 - [ ] **C5. Terraform-managed foundation** — GCS data bucket (empty),
   BigQuery datasets (`osp_raw_dev`, `osp_staging_dev`, `osp_analytics_dev`,
@@ -330,3 +332,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-11-18 | B11 in progress: red proof, no-mixed-commits, failure-mode coverage (shrink-only baseline), executable docs, workflow policy, subagent definitions and the lock hook landed (#38–#41, #43), then were independently audited (#46). C9 in progress: function, tests and deploy script landed (#42); deploy and drill are the author's. |
 | 2026-11-20 | [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md): C10 "Agent identities" simplified to just `osp-builder-dev`. No bot Google or bot GitHub accounts. |
 | 2026-12-03 | B11 required-check drills done for all five M2 verifiers (workflow-policy, failure-mode-coverage, doc-commands, commit-paths, red-proof). B11 stays `[~]` pending M4 (contract↔schema.yml, `full_refresh: false`, `dbt build --empty`) and M5 (access matrix↔Terraform, retention/soft-delete/cleanup-policy, dev-dataset-expiration) verifiers. |
+| 2026-12-07 | C4 (Terraform repo structure) closed. Session 13's PR #88 landed `terraform/` with versions / providers / variables / main / outputs; CI's `terraform-fmt` and `terraform-validate` jobs green. First C5 subject — raw-events buckets, prod + dev — landed in PR #89 the same day. |

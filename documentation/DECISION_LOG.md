@@ -1,6 +1,6 @@
 # Decision Log
 
-> **12 sessions**, most recent 2026-12-07. A session-indexed history of
+> **13 sessions**, most recent 2026-12-07. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -21,6 +21,7 @@
 | 10 | 2026-12-03 | [M2 Close-Out: B11 Drills, D2 dbt Hello World, Dev Spike, Deny Rules](Session10_20261203_m2_closeout_drills_d2_devspike.md) | Foundation & Governance / Infrastructure & Cloud / Analytics & Modeling |
 | 11 | 2026-12-05 | [M3 s1 Built-Out, Red-Team Round, and the FM-06 Fix](Session11_20261205_m3_s1_buildout_red_team_fm06.md) | Data Ingestion / Foundation & Governance / Infrastructure & Cloud |
 | 12 | 2026-12-07 | [`raw_ingest_audit` Schema, Attempt Rule, Log Rule](Session12_20261207_raw_ingest_audit_rules.md) | Data Ingestion |
+| 13 | 2026-12-07 | [M3/M4 Pure-Logic Burn-Down and the M5 Terraform Start](Session13_20261207_m3_m4_pure_logic_m5_scaffold.md) | Data Ingestion / Analytics & Modeling / Infrastructure & Cloud / Foundation & Governance |
 
 ---
 
@@ -312,6 +313,26 @@ state.
   Function itself), which is what Session 09 hit. Grant is idempotent
   on re-deploy; closes the OPEN_LOOPS carryover.
 
+- **S13** `scaffold + first subject` — Can M5 Terraform work start
+  without `terraform` installed on the agent machine?
+  Yes — "CI is the authoritative verifier." Backlog C4 done in PR #88:
+  `terraform/` with `versions.tf` (terraform `~> 1.17.0`, google
+  `~> 6.0`), `providers.tf` (two aliased `google` providers for dev
+  and prod with default labels `app` / `env` / `managed_by`, no
+  credentials — CI uses WIF, author uses Cloud Shell ADC),
+  `variables.tf` (project IDs, `region` pinned to `us-central1` via
+  a validation block, `author_email`, `billing_account_id`,
+  `github_repo_id` pinned to `1406578436` via another validation
+  block), `main.tf` (just two `data "google_project"` reads to bind
+  the aliases), `outputs.tf` (project numbers for the WIF
+  principal-set paths). No backend — C3 state bucket is the one piece
+  Terraform doesn't manage. CI's `terraform-fmt` and
+  `terraform-validate` jobs confirmed. First C5 subject landed the
+  same day (PR #89 — raw-events buckets, prod 14-day lifecycle, dev
+  7-day, soft delete off, uniform bucket-level access). Pattern
+  established for the rest of M5: one subject per PR, matching the
+  access matrix §4 rows.
+
 ## Subsystem: Data Ingestion
 
 Fetchers, raw landing, Parquet schema, retries, backfill.
@@ -363,6 +384,33 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   `compute_attempt_number`) are the remaining mechanical piece, deferred
   until dev BigQuery lands.
 
+- **S13** `pure logic + scaffold + first subject` — How much M3/M4 code
+  can land before Author Setup Part 2, and what does opening M5 look like?
+  A lot, and "scaffold first, decompose one subject per PR."
+  Seven PRs. `raw_ingest_audit` pure logic landed (#83, see S12).
+  [ADR 0006](../docs/adr/0006-language-lookup.md) accepted (#85, see
+  Analytics & Modeling S13 for its content) with its six-doc cascade
+  (#86); the cascade tripped `check_failure_mode_coverage` when FM-16
+  came off *pending* with no test, and the fix was a one-line addition
+  to `scripts/coverage_baseline.txt` — a weakening per ways_of_working
+  §5, legitimate because the test lands with sub-item (a)'s code, so
+  called out in the PR body rather than absorbed silently. `osp_language`
+  pure logic followed (#87) as a new workspace member — `cache.py` with
+  the 5-field `CACHE_SCHEMA`, `build_cache_row`, and `prioritize`'s
+  four-bucket priority order (new / stale ≥14d / routine ≥7d /
+  not-yet-due); `github_api.py` with `parse_response`'s 200/404/5xx
+  routing and `should_pause`'s inclusive-at-threshold pacing. Both
+  modules used the "empty placeholder in the stub" trick for
+  module-level constants (`AUDIT_SCHEMA`, `CACHE_SCHEMA`,
+  `AVAILABILITY_FAILURE_MODES`) so the red-proof check sees every test
+  fail against the stubs; this is now the house pattern for
+  schema-shaped PRs. Then M5 opened: Terraform scaffold (#88, C4) with
+  five canonical files + aliased dev/prod providers + default labels,
+  and raw-events buckets (#89, C5 part 1) — 14d prod / 7d dev
+  lifecycle, soft delete off, uniform bucket-level access. Not having
+  terraform locally forced a "CI is the authoritative verifier"
+  posture that validated cleanly.
+
 ## Subsystem: Analytics & Modeling
 
 dbt staging / intermediate / marts, data quality tests, lineage, grain
@@ -391,6 +439,29 @@ decisions.
   lowers the per-model floor of the planned pre-merge
   `dbt build --empty` CI job (M4) proportionally to how many of the
   project's models stay scalar-only.
+
+- **S13** `design + cascade + first build` — How does
+  `dim_repos.primary_language` get populated, and what cascades?
+  [ADR 0006](../docs/adr/0006-language-lookup.md) lands the design
+  (#85, Proposed → Accepted): a dedicated Cloud Run job
+  `osp-language-prod` on a separate Scheduler trigger (Mondays
+  02:00 UTC, using the last free Scheduler slot), writing
+  `osp_analytics_<env>.repo_primary_language` via load jobs + an
+  atomic `CREATE OR REPLACE` swap, dbt reads as source,
+  per-repo FM-16 routing table (404 → cache row with NULL;
+  403/429 → clean WARNING exit; 5xx → in-run retry; token-missing
+  or crash → ERROR + alert). Alternatives considered and rejected:
+  riding dbt's Scheduler (couples freshness), MERGE on `dim_repos`
+  (two writers race + unpartitioned DML bills whole target), dbt
+  Python model (not free, breaks dbt's shape), static snapshot (no
+  such source exists), GCS cache (bills every scan). Reviewer caught
+  five drifts pre-commit; author approved. The ADR's "Follow-ups to
+  apply after approval" cascade landed as #86 — the choice to split
+  it from the ADR PR itself let the reviewer be tighter on each.
+  First build (sub-item (a), PR #87) is pure Python: the cache
+  table's shape, `parse_response`'s routing, pacing, and priority
+  sort all land as unit-testable code. Sub-items (b) BQ swap and
+  (c) Terraform still await dev BigQuery and M5 respectively.
 
 ## Subsystem: Orchestration & Observability
 
