@@ -218,8 +218,15 @@ which only the author merges into.
   the bucket.
 - `osp-dashboard-prod` has nothing outside `osp_analytics_prod`. (Inside
   it, it can read every table, not only the marts.)
-- **No identity reads `osp_slack_webhook_url` programmatically.**
-  - The Slack notification channel is **created by hand, outside
+- **No identity reads `osp_discord_webhook_url` programmatically — yet.**
+  Before [ADR 0007](adr/0007-discord-alerts.md) the Monitoring
+  notification channel posted directly, so the Secret Manager entry was
+  purely a record copy. The Discord transformer function M7 will add
+  ([ADR 0007](adr/0007-discord-alerts.md) §Consequences) must read the
+  URL somehow. **Whether via a `secretAccessor` grant on the router SA
+  or a deploy-time env var is a decision for the M7 code PR** — a
+  `secretAccessor` row would land here if that path is chosen.
+  - The Discord notification channel is **created by hand, outside
     Terraform**. Terraform receives only the channel's ID, as a plain
     variable.
   - Managing the channel in Terraform would copy the webhook URL into
@@ -260,7 +267,7 @@ disagree, §4 wins.
 | BigQuery `osp_raw_prod` | `osp-ingest-prod` | `osp-dbt-prod`; author; `osp-tf-plan-prod` (via `viewer`) |
 | BigQuery `osp_staging_prod` | `osp-dbt-prod` | author; `osp-tf-plan-prod` (via `viewer`) |
 | BigQuery `osp_analytics_prod` | `osp-dbt-prod` | `osp-dashboard-prod`; author; `osp-tf-plan-prod` (via `viewer`) |
-| Secret `osp_slack_webhook_url` | author | author |
+| Secret `osp_discord_webhook_url` | author | author |
 | Cloud Run job `osp-ingest-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod`; replays and backfills by the author |
 | Cloud Run job `osp-dbt-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod` |
 | Cloud Run job `osp-language-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod` weekly ([ADR 0006](adr/0006-language-lookup.md)) |
@@ -274,7 +281,7 @@ disagree, §4 wins.
 | `osp-dashboard-prod` key JSON | Streamlit Community Cloud app secrets | **The one key-file exception.** Streamlit Community Cloud can't use Workload Identity Federation. Read-only on `osp_analytics_prod`, with a **per-user BigQuery query quota** so a leaked key can't use up the project's 10 GB/day and stall dbt. DECISIONS §5 names this exception; `docs/security.md` §3.1 sets the handling and the 90-day rotation. |
 | Author's GitHub login | The agent machine's `gh` login | Under [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md) no bot GitHub account exists; the author's own login is the only one on the repo. `main`'s required-approval rule is what limits blast radius here — a push to `main` requires an approving review that the author would have to click through. |
 | Author's GCP access | The author's browser (Cloud Console / Cloud Shell) | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): **no GCP credential is present on the agent machine.** Every GCP action is run by the author in Cloud Shell. |
-| Slack webhook for CI alerts | GitHub Actions **environment** secret `SLACK_WEBHOOK_URL`, environment `ci-alerts`, deployment branches `main` and `build/agentic` only | A repo-level secret could be read by any workflow pushed to an agent branch. Scoping it to an environment on protected branches closes that. |
+| Discord webhook for CI alerts | GitHub Actions **environment** secret `DISCORD_WEBHOOK_URL`, environment `ci-alerts`, deployment branches `main` and `build/agentic` only | A repo-level secret could be read by any workflow pushed to an agent branch. Scoping it to an environment on protected branches closes that. |
 | WIF provider name, service-account emails | GitHub Actions variables (not secrets) | Identifiers, not credentials. |
 
 **Public-repo note:**
@@ -305,6 +312,7 @@ disagree, §4 wins.
 | Date | Change |
 |---|---|
 | 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §2 adds `osp-language-prod` principal; §4.2 adds five rows (`secretAccessor` on `osp_github_token`, `dataEditor` on `osp_analytics_prod`, project-level `jobUser`, Scheduler's `run.invoker` on the new run-job, and deploy SA's `serviceAccountUser` on it); §5 adds the run-job, the cache table, and the `osp_github_token` secret rows. "Pending" bullet struck through. **Note:** the deploy SA row isn't on ADR 0006's enumerated four-item follow-up list, but matches the mechanical pattern already in use for `osp-ingest-prod` and `osp-dbt-prod` — without it, `--source` deploys of the new job would fail. |
+| 2026-12-07 | Applied [ADR 0007](adr/0007-discord-alerts.md): §4.2 "Not granted, on purpose" bullet renamed from `osp_slack_webhook_url` → `osp_discord_webhook_url` with a note that a `secretAccessor` row may land here when the M7 alert-router function picks its secret-read mechanism. §5 secret row renamed. §6 CI-alert row renamed (`SLACK_WEBHOOK_URL` → `DISCORD_WEBHOOK_URL`). |
 | 2026-12-04 | §4.1/§4.2: `roles/serviceusage.serviceUsageConsumer` added to both kill-switch SAs; confirmation note updated from three grants to four. Matches the deploy script, which now applies all four grants on first create (Session 09 incident). |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): removed bot Google account principal and its `serviceAccountTokenCreator` grant on `osp-builder-dev`; §6 bot-token/`gcloud`-login rows replaced by author-login rows; preamble and §3/§4.1 updated to say the author runs builder-side dev commands. No Terraform changes. |
 | 2026-11-18 | ADR 0003: ingest and dbt are Cloud Run jobs; `run-job:` scope type added; Scheduler's grants move to the jobs. |

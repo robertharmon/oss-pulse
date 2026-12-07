@@ -30,7 +30,7 @@ raw events through staging and core tables into four mart tables:
 trending repos, language share, contributor concentration, and
 time-of-day activity. A Streamlit app on Streamlit Community Cloud reads
 the marts and renders one chart each, caching results for an hour. Any
-`ERROR` log from either one fires a Slack alert. Prod resources are
+`ERROR` log from either one fires a Discord alert ([ADR 0007](adr/0007-discord-alerts.md)). Prod resources are
 defined in Terraform; the exceptions, which the author sets up by hand,
 are listed in §2 under "Infra".
 
@@ -97,8 +97,13 @@ are listed in §2 under "Infra".
  ─────────────────────────────── cross-cutting ───────────────────────────────
 
  Alerting:   any ERROR log from ingest or dbt → Cloud Logging log-based
-             alert policy → Slack notification channel (created by hand,
-             outside Terraform). CI failures on main/build/agentic → Slack
+             alert policy → Pub/Sub topic → tiny Cloud Run transformer
+             function (reshapes Google's alert JSON into Discord's
+             `{"content": "..."}` shape) → Discord webhook. The webhook
+             URL is held in the hand-made Discord channel's integration
+             settings; the Monitoring notification channel is still a
+             by-hand step (created outside Terraform). CI failures on
+             main/build/agentic → Discord webhook
              through the `ci-alerts` GitHub environment's secret.
 
  Language:   a dedicated Cloud Run job (osp-language-prod), triggered by
@@ -117,7 +122,8 @@ are listed in §2 under "Infra".
              author instead (docs/author_setup.md): the GCP projects and
              billing; budgets, the kill-switch function, its Pub/Sub topic
              and its billing grants; the BigQuery query quotas; the
-             Terraform state bucket; secret values; the Slack channel; the
+             Terraform state bucket; secret values; the Discord channel
+             and its webhook; the
              Streamlit app; and everything in dev (its bucket, datasets,
              builder and CI identities).
 
@@ -150,8 +156,9 @@ that's a signal to re-read this section before writing it.
 | **Cloud Run: language lookup** (`osp-language-prod`) | Once a week, calling GitHub's REST API for every repo in the 90-day activity window and writing `osp_analytics_<env>.repo_primary_language` via load jobs + atomic swap. Per-repo failures fall back to NULL; only token-missing or job crash alerts. Design: [ADR 0006](adr/0006-language-lookup.md). | Writing `dim_repos` directly, calling any non-GitHub API, or running anywhere outside its own job. |
 | **BigQuery: `osp_analytics_<env>.repo_primary_language`** | A cache: one row per `repo_id` with `primary_language`, `fetched_at`, `http_status`, `not_found`. Kept. Read by dbt as a source so `dim_repos` can populate `primary_language`. Contract: §5.7. | Writes from anyone but the language-lookup job. |
 | **Streamlit app** | Four charts, one per mart. Loads each mart once per refresh, filters in pandas, caches an hour, shows "data unavailable" instead of a stack trace. | Transformation beyond chart-level filtering. If logic creeps in, it belongs in a mart. |
-| **Secret Manager** (prod) | The record copy of the Slack webhook, and the language lookup's GitHub token. | The dashboard key, which lives only in Streamlit's secrets (`security.md` §3.1). Non-secret config. |
-| **Cloud Logging + alert policy** | Turning any `ERROR` log from ingest or dbt into a Slack message. | Dashboards of ops metrics. |
+| **Secret Manager** (prod) | The record copy of the Discord webhook URL, and the language lookup's GitHub token. | The dashboard key, which lives only in Streamlit's secrets (`security.md` §3.1). Non-secret config. |
+| **Cloud Logging + alert policy** | Turning any `ERROR` log from ingest or dbt into a Discord message via the Pub/Sub → Cloud Run transformer ([ADR 0007](adr/0007-discord-alerts.md)). | Dashboards of ops metrics. |
+| **Alerting router** (`osp-alert-router-prod`, Cloud Run function) | Reshaping Google's alert JSON into Discord's `{"content": "..."}` payload and posting to the Discord webhook. Reads the webhook URL from `osp_discord_webhook_url`. Design: [ADR 0007](adr/0007-discord-alerts.md). | Routing to any destination but the one Discord webhook. |
 | **Terraform** | Every GCP resource listed under "Infra" in §2. | What's listed there as outside it. |
 
 ## 4. Trace one record end-to-end
@@ -263,13 +270,13 @@ The full list, with IDs that tests reference, is
 
 | Failure | Stops at | How it's noticed | Recovery |
 |---|---|---|---|
-| Hour missing, late, truncated, or a 5xx (FM-01…05) | Ingest | 3rd failed scheduled attempt logs `ERROR` → Slack | Retried automatically; then a replay once GH Archive publishes (RUNBOOK §3.1–§3.2). An hour still unpublished a day later is lost, and each lost hour gets a RUNBOOK Part 2 entry. |
+| Hour missing, late, truncated, or a 5xx (FM-01…05) | Ingest | 3rd failed scheduled attempt logs `ERROR` → Discord | Retried automatically; then a replay once GH Archive publishes (RUNBOOK §3.1–§3.2). An hour still unpublished a day later is lost, and each lost hour gets a RUNBOOK Part 2 entry. |
 | Ingest stops running (Scheduler job paused or deleted) | Nowhere: nothing runs, so nothing logs `ERROR` | **Up to ~24h late:** the daily build's raw freshness test fails | Re-enable the job, then replay the gap. A metric-absence alert would close this gap (roadmap §6) |
-| Bad content in a file (FM-06, 09, 12) | Ingest, before the load | `ERROR` on the first attempt → Slack | A PR fixing the data handling or the expectation, then a replay |
-| Ingest killed mid-run (FM-18) | Ingest | Cloud Run's crash log → Slack | The hour has no success, so the next run retries it |
-| dbt build or test failure (FM-19) | dbt | Non-zero exit → `ERROR` → Slack | Fix via PR (RUNBOOK §3.3); the next build catches the day up |
-| New event type (FM-07) | Nowhere (doesn't block) | A warned test tagged `alert` → `ERROR` → Slack | Add the type to the contract's accepted list |
-| Query quota exceeded (FM-15) | dbt or dashboard | `ERROR` → Slack; dashboard shows "data unavailable" | Wait for the reset; find what used the quota |
+| Bad content in a file (FM-06, 09, 12) | Ingest, before the load | `ERROR` on the first attempt → Discord | A PR fixing the data handling or the expectation, then a replay |
+| Ingest killed mid-run (FM-18) | Ingest | Cloud Run's crash log → Discord | The hour has no success, so the next run retries it |
+| dbt build or test failure (FM-19) | dbt | Non-zero exit → `ERROR` → Discord | Fix via PR (RUNBOOK §3.3); the next build catches the day up |
+| New event type (FM-07) | Nowhere (doesn't block) | A warned test tagged `alert` → `ERROR` → Discord | Add the type to the contract's accepted list |
+| Query quota exceeded (FM-15) | dbt or dashboard | `ERROR` → Discord; dashboard shows "data unavailable" | Wait for the reset; find what used the quota |
 | Dashboard can't load a mart (FM-20) | Dashboard | "Data unavailable" to the viewer | RUNBOOK §3.6 |
 | Spend over budget | Whole project | Kill switch unlinks billing; budget email | RUNBOOK §3.5 |
 
@@ -345,3 +352,4 @@ Otherwise, re-read alongside ADR 0001 at its 2027-04-05 checkpoint.
 | 2026-11-18 | ADR 0003 applied: ingest and dbt are Cloud Run jobs; `stg_events` is a view; build window capped at 4 catch-up days. |
 | 2026-11-20 | §7 (security boundaries): under [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md), the agent machine has no GCP credentials. All GCP actions go through the author in Cloud Shell. |
 | 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §2 diagram's Language block rewritten — dedicated `osp-language-prod` Cloud Run job on a Monday 02:00 UTC Scheduler trigger, writes `repo_primary_language` via load jobs + swap, dbt reads as source; Infra now names three Scheduler jobs. §3 component table adds rows for the language Cloud Run job and the cache table. |
+| 2026-12-07 | Applied [ADR 0007](adr/0007-discord-alerts.md): §2 diagram's alerting block now routes Cloud Logging → Pub/Sub → Cloud Run transformer → Discord webhook. §3 component table: Secret Manager row names `osp_discord_webhook_url`; new row for the `osp-alert-router-prod` Cloud Run function. §6 failure-boundaries table: every "→ Slack" cell becomes "→ Discord". §1 intro mentions Discord instead of Slack. |

@@ -296,8 +296,10 @@ and its key are created.
 - [ ] **Deploy workflow.** Deploys both Cloud Run jobs from `main` through
   `prod-deploy`, with `--source` (DECISIONS §10). First runs at the
   cutover.
-- [ ] **Alerting.** The prod log-based alert policy to the hand-made Slack
-  channel (C7, C8). CI → Slack can be proven before the merge through
+- [ ] **Alerting.** The prod log-based alert policy to the hand-made Discord
+  channel via its webhook ([ADR 0007](adr/0007-discord-alerts.md); C7, C8),
+  with the Pub/Sub → Cloud Run → Discord transformer function. CI →
+  Discord can be proven before the merge through
   `ci-alerts`; prod alerting at the cutover.
 - [ ] **Cutover runbook and smoke test.** `docs/cutover_runbook.md` with
   staged steps: Environments check → Terraform → one manual ingest →
@@ -411,3 +413,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-07 | [ADR 0006](adr/0006-language-lookup.md) cascade applied in PR #86: contract §4.6 FM-16 + §5.7 (cache table), access matrix §2 + §4.2 + §5 (five new grant rows + three resource-view rows), cost_model §3 (Scheduler 3 of 3) + §4.3 + §6, architecture §2–§3, security §3.2 cross-ref. `scripts/coverage_baseline.txt` grew by one (FM-16 came off *pending*; test lands with sub-item (a)'s code). |
 | 2026-12-07 | M4 Language-lookup sub-item (a) done in PR #87: new `language_lookup/` workspace member; `osp_language.cache` (CACHE_SCHEMA + CacheRow + build_cache_row + prioritize) and `osp_language.github_api` (github_repo_url + RateLimitState + GitHubResponse + parse_response + should_pause). 50 unit tests. Sub-items (b) and (c) remain blocked on dev BigQuery and M5 respectively. |
 | 2026-12-07 | M5 opened: backlog C4 done (PR #88 — `terraform/` scaffold, two aliased providers, versions / variables pinned) and first C5 subject landed (PR #89 — raw-events buckets, prod + dev, 14d / 7d lifecycle, soft delete off). |
+| 2026-12-07 | [ADR 0007](adr/0007-discord-alerts.md) accepted: Slack → Discord as the alert destination. M7 Alerting bullet updated to name the Pub/Sub → Cloud Run → Discord-webhook transformer function the shim will require. |
