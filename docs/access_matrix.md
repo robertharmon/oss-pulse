@@ -59,6 +59,7 @@ numeric ID, `1406578436` (owner ID `1310922`), not its name.
 | Scheduler SA | `serviceAccount:osp-scheduler-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Scheduler's identity when invoking ingest (hourly) and dbt (daily) |
 | Dashboard SA | `serviceAccount:osp-dashboard-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Streamlit Community Cloud app |
 | Language-lookup SA | `serviceAccount:osp-language-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Run language-lookup job runtime ([ADR 0006](adr/0006-language-lookup.md)) |
+| Alert-router SA | `serviceAccount:osp-alert-router-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Discord alert-router Cloud Run function runtime ([ADR 0007](adr/0007-discord-alerts.md)) |
 | Build SA | `serviceAccount:osp-build-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | Cloud Build when building the services from source |
 | Terraform plan SA | `serviceAccount:osp-tf-plan-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | `terraform plan` in the `prod-plan` GitHub Environment |
 | Terraform apply SA | `serviceAccount:osp-tf-apply-prod@oss-pulse-<yyyy>.iam.gserviceaccount.com` | prod | `terraform apply` in the `prod-apply` GitHub Environment |
@@ -185,6 +186,9 @@ Condition):
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-ingest-prod` | `roles/iam.serviceAccountUser` | - | Deploy a service that runs *as* the ingest identity. |
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-dbt-prod` | `roles/iam.serviceAccountUser` | - | Same, for dbt. |
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-language-prod` | `roles/iam.serviceAccountUser` | - | Same, for the language-lookup job ([ADR 0006](adr/0006-language-lookup.md)). |
+| `serviceAccount:osp-deploy-prod@…` | `sa:osp-alert-router-prod` | `roles/iam.serviceAccountUser` | - | Same, for the alert-router Cloud Run function ([ADR 0007](adr/0007-discord-alerts.md)). |
+| `serviceAccount:osp-alert-router-prod@…` | `secret:oss-pulse-<yyyy>/osp_discord_webhook_url` | `roles/secretmanager.secretAccessor` | - | Read the Discord webhook URL at function cold start via `--set-secrets` ([ADR 0007](adr/0007-discord-alerts.md)). |
+| `serviceAccount:service-<prod-project-number>@gcp-sa-monitoring-notification.iam.gserviceaccount.com` | `topic:oss-pulse-<yyyy>/osp-alerts` | `roles/pubsub.publisher` | - | Cloud Monitoring's notification service agent posts alert payloads to the Pub/Sub topic ([ADR 0007](adr/0007-discord-alerts.md)). Project-number-based email; auto-created by the Monitoring API. |
 | `serviceAccount:osp-deploy-prod@…` | `sa:osp-build-prod` | `roles/iam.serviceAccountUser` | - | Submit builds that run as the build identity. |
 | `serviceAccount:osp-tf-plan-prod@…` | `project:oss-pulse-<yyyy>` | `roles/viewer` | - | `plan` reads every resource's current state. Note that `viewer` includes reading BigQuery data, which is why this identity sits behind the `prod-plan` environment. |
 | `serviceAccount:osp-tf-plan-prod@…` | `project:oss-pulse-<yyyy>` | `roles/iam.securityReviewer` | - | `plan` must read IAM policies to diff them; `viewer` doesn't include that. |
@@ -218,14 +222,13 @@ which only the author merges into.
   the bucket.
 - `osp-dashboard-prod` has nothing outside `osp_analytics_prod`. (Inside
   it, it can read every table, not only the marts.)
-- **No identity reads `osp_discord_webhook_url` programmatically — yet.**
-  Before [ADR 0007](adr/0007-discord-alerts.md) the Monitoring
-  notification channel posted directly, so the Secret Manager entry was
-  purely a record copy. The Discord transformer function M7 will add
-  ([ADR 0007](adr/0007-discord-alerts.md) §Consequences) must read the
-  URL somehow. **Whether via a `secretAccessor` grant on the router SA
-  or a deploy-time env var is a decision for the M7 code PR** — a
-  `secretAccessor` row would land here if that path is chosen.
+- **`osp-alert-router-prod` reads `osp_discord_webhook_url` via `secretAccessor`.**
+  Decision resolved 2026-12-07 in the C5 part 8a PR: the router
+  function uses `gcloud functions deploy --set-secrets`, which mounts
+  the Secret Manager value into an env var at cold start. The URL
+  never appears in the deploy command or shell history, and
+  rotation is a secret-version add plus the next cold-start pickup.
+  Row lands in §4.2 below.
   - The Discord notification channel is **created by hand, outside
     Terraform**. Terraform receives only the channel's ID, as a plain
     variable.
@@ -267,7 +270,9 @@ disagree, §4 wins.
 | BigQuery `osp_raw_prod` | `osp-ingest-prod` | `osp-dbt-prod`; author; `osp-tf-plan-prod` (via `viewer`) |
 | BigQuery `osp_staging_prod` | `osp-dbt-prod` | author; `osp-tf-plan-prod` (via `viewer`) |
 | BigQuery `osp_analytics_prod` | `osp-dbt-prod` | `osp-dashboard-prod`; author; `osp-tf-plan-prod` (via `viewer`) |
-| Secret `osp_discord_webhook_url` | author | author |
+| Secret `osp_discord_webhook_url` | author | `osp-alert-router-prod` (via `--set-secrets`); author |
+| Pub/Sub topic `osp-alerts` | Monitoring notification service agent (`pubsub.publisher`) | `osp-alert-router-prod` (future subscription, 8b); author |
+| Cloud Monitoring alert policy `osp-job-error-alert` | author (via Terraform) | Monitoring (fires the alert); author |
 | Cloud Run job `osp-ingest-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod`; replays and backfills by the author |
 | Cloud Run job `osp-dbt-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod` |
 | Cloud Run job `osp-language-prod` | `osp-deploy-prod` (deploys) | run by `osp-scheduler-prod` weekly ([ADR 0006](adr/0006-language-lookup.md)) |
@@ -313,6 +318,7 @@ disagree, §4 wins.
 |---|---|
 | 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §2 adds `osp-language-prod` principal; §4.2 adds five rows (`secretAccessor` on `osp_github_token`, `dataEditor` on `osp_analytics_prod`, project-level `jobUser`, Scheduler's `run.invoker` on the new run-job, and deploy SA's `serviceAccountUser` on it); §5 adds the run-job, the cache table, and the `osp_github_token` secret rows. "Pending" bullet struck through. **Note:** the deploy SA row isn't on ADR 0006's enumerated four-item follow-up list, but matches the mechanical pattern already in use for `osp-ingest-prod` and `osp-dbt-prod` — without it, `--source` deploys of the new job would fail. |
 | 2026-12-07 | Applied [ADR 0007](adr/0007-discord-alerts.md): §4.2 "Not granted, on purpose" bullet renamed from `osp_slack_webhook_url` → `osp_discord_webhook_url` with a note that a `secretAccessor` row may land here when the M7 alert-router function picks its secret-read mechanism. §5 secret row renamed. §6 CI-alert row renamed (`SLACK_WEBHOOK_URL` → `DISCORD_WEBHOOK_URL`). |
+| 2026-12-07 | C5 part 8a (alert pipeline Terraform): §2 adds `osp-alert-router-prod` principal; §4.2 adds three bindings (deploy SA `serviceAccountUser` on router, router `secretAccessor` on `osp_discord_webhook_url`, Monitoring service agent `pubsub.publisher` on new `osp-alerts` topic); §5 adds the Pub/Sub topic + alert policy rows and extends the Discord secret row's "read" column. Resolves the "`secretAccessor` vs env var" open item ADR 0007 left to the M7 code PR — chose `--set-secrets` which gives us `secretAccessor` without the URL in deploy commands. |
 | 2026-12-04 | §4.1/§4.2: `roles/serviceusage.serviceUsageConsumer` added to both kill-switch SAs; confirmation note updated from three grants to four. Matches the deploy script, which now applies all four grants on first create (Session 09 incident). |
 | 2026-11-20 | [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md): removed bot Google account principal and its `serviceAccountTokenCreator` grant on `osp-builder-dev`; §6 bot-token/`gcloud`-login rows replaced by author-login rows; preamble and §3/§4.1 updated to say the author runs builder-side dev commands. No Terraform changes. |
 | 2026-11-18 | ADR 0003: ingest and dbt are Cloud Run jobs; `run-job:` scope type added; Scheduler's grants move to the jobs. |

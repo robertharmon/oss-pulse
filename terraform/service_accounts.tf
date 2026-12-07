@@ -114,3 +114,10 @@ resource "google_service_account" "osp_killswitch_prod" {
   display_name = "oss-pulse kill switch (prod)"
   description  = "Billing kill-switch Cloud Run function in prod. Same shape as osp-killswitch-dev; different project. Grants: access matrix § 4.2."
 }
+
+resource "google_service_account" "osp_alert_router_prod" {
+  provider     = google.prod
+  account_id   = "osp-alert-router-prod"
+  display_name = "oss-pulse alert router (prod)"
+  description  = "Runtime identity for the Discord alert-router Cloud Run function (ADR 0007). Reads the webhook URL from osp_discord_webhook_url via --set-secrets at startup. Grants: access matrix § 4.2."
+}
