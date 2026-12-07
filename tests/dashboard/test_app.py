@@ -34,8 +34,10 @@ def test_app_renders_sentinel_after_chart() -> None:
     at = AppTest.from_file(str(_APP_PATH))
     at.run()
     # The "Rendered N rows from the fixture." caption in app.py comes
-    # AFTER st.plotly_chart. Against the stub, trending_chart raises
-    # NotImplementedError before the caption is reached, so no caption
-    # mentioning "Rendered" is present — the test fails red.
-    captions = [c.value for c in at.main.caption]
-    assert any("Rendered" in c for c in captions)
+    # AFTER st.plotly_chart, once per chart section. On this branch the
+    # trending chart is implemented (first caption fires) but the
+    # language-share chart's stub raises NotImplementedError before its
+    # caption is reached — so only one "Rendered" caption is present
+    # and the `>= 2` assertion fails red against the stub.
+    rendered_count = sum(1 for c in at.main.caption if "Rendered" in str(c.value))
+    assert rendered_count >= 2

@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
+from osp_dashboard.charts.language_share import language_share_chart
 from osp_dashboard.charts.trending import trending_chart
 from osp_dashboard.data import get_data_source
 
@@ -53,6 +54,13 @@ def _load_trending_mart() -> pd.DataFrame:
     )
 
 
+@st.cache_data(ttl=3600)
+def _load_language_share_mart() -> pd.DataFrame:
+    """Load mart_language_share (non-snapshot — no `as_of_date`)."""
+    source = get_data_source()
+    return source.load_mart("mart_language_share")
+
+
 def main() -> None:
     st.set_page_config(page_title="oss-pulse", layout="wide")
 
@@ -69,15 +77,24 @@ def main() -> None:
         "opened, and PRs merged (data_contract.md §5.3)."
     )
 
-    df = _load_trending_mart()
-    fig = trending_chart(df)
-    st.plotly_chart(fig, width="stretch")
+    df_trending = _load_trending_mart()
+    st.plotly_chart(trending_chart(df_trending), width="stretch")
 
     # Sentinel for AppTest: appears after `plotly_chart`, so it's only
     # rendered when the chart succeeded. Lets the integration test
     # assert "chart rendered" without inspecting the chart element
     # itself (AppTest's typed accessors don't cover `plotly_chart`).
-    st.caption(f"Rendered {len(df)} rows from the fixture.")
+    st.caption(f"Rendered {len(df_trending)} rows from the fixture.")
+
+    st.header("Language contributor share, month over month")
+    st.write(
+        "Share of unique contributors (PR openers + mergers) touching "
+        "each language (data_contract.md §5.4)."
+    )
+
+    df_language = _load_language_share_mart()
+    st.plotly_chart(language_share_chart(df_language), width="stretch")
+    st.caption(f"Rendered {len(df_language)} rows from the fixture.")
 
 
 if __name__ == "__main__":
