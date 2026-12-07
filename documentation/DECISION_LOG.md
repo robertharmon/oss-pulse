@@ -1,6 +1,6 @@
 # Decision Log
 
-> **13 sessions**, most recent 2026-12-07. A session-indexed history of
+> **14 sessions**, most recent 2026-12-07. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -22,6 +22,7 @@
 | 11 | 2026-12-05 | [M3 s1 Built-Out, Red-Team Round, and the FM-06 Fix](Session11_20261205_m3_s1_buildout_red_team_fm06.md) | Data Ingestion / Foundation & Governance / Infrastructure & Cloud |
 | 12 | 2026-12-07 | [`raw_ingest_audit` Schema, Attempt Rule, Log Rule](Session12_20261207_raw_ingest_audit_rules.md) | Data Ingestion |
 | 13 | 2026-12-07 | [M3/M4 Pure-Logic Burn-Down and the M5 Terraform Start](Session13_20261207_m3_m4_pure_logic_m5_scaffold.md) | Data Ingestion / Analytics & Modeling / Infrastructure & Cloud / Foundation & Governance |
+| 14 | 2026-12-07 | [M5 C5 Decomposition and ADR 0007 (Slack → Discord)](Session14_20261207_m5_c5_decomposition_and_adr0007.md) | Infrastructure & Cloud / Foundation & Governance |
 
 ---
 
@@ -203,6 +204,31 @@ CLAUDE.md, ADRs, session docs.
   The red-team round's own tests are the first users; the
   stub→red→green loop for every other test path is unchanged.
 
+- **S14** `ADR 0007 arc, mid-session flip` — Can an ADR + cascade
+  land cleanly mid-session when nothing live depends on the current
+  state?
+  Yes — ADR 0007 (Slack → Discord for alerts, #94) accepted and
+  cascaded across 12 files (#95) in the same session that introduced
+  the Slack secret shell to begin with (#93). The design shift
+  surfaced right after #93 merged — Terraform-declared
+  `osp_slack_webhook_url` sat with no version, no webhook generated,
+  no notification channel, no CI workflow firing against it, which
+  made the swap costless. The ADR is narrow (brand + payload shape;
+  routing, severity, and runbook flow unchanged) but adds one real
+  piece at M7: a transformer Cloud Run function that reshapes
+  Google's `incident`/`policy_name` alert JSON into Discord's
+  `{"content": "<string>"}` shape. Reviewer caught 5 ADR drifts and
+  4 cascade drifts; all mechanical. One subtle decision was made
+  visible rather than silent: the transformer function's
+  secret-read mechanism (`secretAccessor` grant vs deploy-time env
+  var) is deferred to the M7 code PR, called out inline in
+  `access_matrix.md` §4.2 and `terraform/secrets.tf` rather than
+  pre-decided. Terraform's `moved {}` block for the rename is
+  "honest theater" — reviewer flagged it since no state anywhere
+  could hold the old address (prod state bucket doesn't exist; dev
+  state is local and gitignored), but the explanatory comment makes
+  it useful as documentation rather than mystery code.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -332,6 +358,42 @@ state.
   7-day, soft delete off, uniform bucket-level access). Pattern
   established for the rest of M5: one subject per PR, matching the
   access matrix §4 rows.
+
+- **S14** `7 of 8 C5 subjects` — Can the one-subject-per-PR pattern
+  burn down M5 C5 in one session?
+  Yes — seven Terraform PRs in a day (#91, #92, #93, #96, #97, #98),
+  all reviewed and merged, each under ~460 lines. Datasets landed
+  first (three prod + three dev with the 7-day
+  `default_table_expiration_ms` per DECISIONS §1); then service
+  accounts (13 total, hit the 256-char `description` limit on
+  `osp-tf-apply-prod` which the provider validates locally at
+  `terraform validate` time, not just at apply — forced a 263 → 224
+  char trim); then secret shells (`osp_slack_webhook_url` and
+  `osp_github_token`, no versions because DECISIONS §5 forbids
+  Terraform-held secret values). Then IAM + WIF (#96) — 34
+  `_iam_member` bindings across project / dataset / bucket / secret /
+  SA / billing-account scopes, plus two WIF pools + two GitHub OIDC
+  providers with a shared `locals.wif_attribute_condition` keeping
+  dev and prod in lock-step. Chose `_iam_member` not `_iam_binding`
+  because `_binding` strips Google-auto-added grants (Cloud Build
+  defaults); the B11 access-matrix ↔ Terraform diff is the drift
+  check instead. Then Cloud Run jobs + Scheduler (#97) — three
+  Cloud Run v2 jobs each with a placeholder image
+  (`us-docker.pkg.dev/cloudrun/container/job:latest`) and
+  `lifecycle.ignore_changes` on image + env, so `gcloud run jobs
+  deploy --source` at cutover replaces the placeholder without
+  Terraform fighting it. Scheduler jobs include the three deferred
+  `run.invoker` bindings co-located alongside (exception to the
+  "IAM in one file" rule — tight coupling makes the file read as one
+  subsystem). Finally Artifact Registry (#98) — two
+  `cloud-run-source-deploy` repos with Google's KEEP + DELETE policy
+  pair (`keep_count = 2` plus a `tag_state = ANY` delete) baked in
+  before the first image lands, since `gcloud` would auto-create the
+  repo without a policy. Terraform now declares 69 Google resources.
+  Not having `terraform` on the agent machine (ADR 0004 §5) forced
+  "CI is the authoritative verifier" — one force-push amend per PR
+  when local `=`-alignment eyeballing or description-length check
+  missed something.
 
 ## Subsystem: Data Ingestion
 
