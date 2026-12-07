@@ -14,18 +14,20 @@ requires-python = ">=3.11,<3.12"
 package = false
 
 [tool.uv.workspace]
-members = ["ingest", "killswitch", "language_lookup"]
+members = ["ingest", "killswitch", "language_lookup", "alerting_router"]
 
 [tool.uv.sources]
 osp-ingest = { workspace = true }
 osp-killswitch = { workspace = true }
 osp-language = { workspace = true }
+osp-alerting = { workspace = true }
 
 [dependency-groups]
 dev = [
     "osp-ingest",
     "osp-killswitch",
     "osp-language",
+    "osp-alerting",
     "ruff>=0.8",
     "mypy>=1.13",
     "pytest>=8.3",
