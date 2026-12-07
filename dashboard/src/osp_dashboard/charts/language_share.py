@@ -46,7 +46,44 @@ def language_share_chart(df: pd.DataFrame, *, top_n: int = _DEFAULT_TOP_N) -> go
       an empty figure with a "No required columns to render"
       annotation (does not raise).
     """
-    raise NotImplementedError
+    if df.empty:
+        return _empty_figure("No language share data available")
+
+    required = {"month", "language", "share_pct"}
+    if not required.issubset(df.columns):
+        return _empty_figure("No required columns to render")
+
+    # Cumulative share per language → pick top-N → keep that ordering
+    # for trace insertion so the legend reads most-active first.
+    totals = (
+        df.groupby("language")["share_pct"]
+        .sum()
+        .sort_values(ascending=False)
+        .head(top_n)
+    )
+    kept_languages = list(totals.index)
+
+    fig = go.Figure()
+    for language in kept_languages:
+        sub = df[df["language"] == language].sort_values("month")
+        fig.add_trace(
+            go.Scatter(
+                name=language,
+                x=sub["month"],
+                y=sub["share_pct"],
+                mode="lines+markers",
+            )
+        )
+
+    fig.update_layout(
+        title=f"Language contributor share — top {len(kept_languages)}",
+        xaxis_title="Month",
+        yaxis_title="Share of contributors (%)",
+        legend_title="Language",
+        hovermode="x unified",
+        margin={"l": 0, "r": 0, "t": 60, "b": 40},
+    )
+    return fig
 
 
 def _empty_figure(message: str) -> go.Figure:
@@ -54,4 +91,21 @@ def _empty_figure(message: str) -> go.Figure:
 
     Same shape as the trending chart's empty-figure helper.
     """
-    raise NotImplementedError
+    fig = go.Figure()
+    fig.update_layout(
+        annotations=[
+            {
+                "text": message,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.5,
+                "y": 0.5,
+                "showarrow": False,
+                "font": {"size": 16},
+            }
+        ],
+        xaxis={"visible": False},
+        yaxis={"visible": False},
+        height=200,
+    )
+    return fig
