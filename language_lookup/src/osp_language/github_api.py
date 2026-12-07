@@ -144,8 +144,13 @@ def parse_response(
 
 # Safe-pause default when GitHub didn't return rate-limit headers: the
 # caller sees 0 remaining and a reset in the past, so should_pause
-# returns True (callers add 2 s and sleep; a past reset means "sleep
-# briefly, then retry"). Beats hammering on a 5xx with no headers.
+# returns True. Beats hammering on a 5xx with no headers.
+#
+# Caveat for the main.py PR: a naive ``sleep_until = reset_at + 2s``
+# computes a negative sleep on the epoch default and effectively
+# doesn't pause. The sleep calculator must ``max(reset_at, now)``
+# before adding the 2 s grace — the design intent is "sleep briefly,
+# then retry", not "no pause."
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
