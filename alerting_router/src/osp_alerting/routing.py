@@ -18,6 +18,7 @@ Spec:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 # Discord's webhook `content` field has a 2000-char limit. We truncate
@@ -64,7 +65,70 @@ def reshape_alert_to_discord(alert_payload: dict[str, Any]) -> dict[str, str]:
     field as ``"(unknown)"``; the caller still has a routable payload
     rather than an unhandled exception that would lose the alert.
     """
-    raise NotImplementedError
+    incident = _extract_incident(alert_payload)
+
+    state = _extract_str(incident, "state")
+    prefix = _STATE_PREFIXES.get(state, _STATE_PREFIXES[None])
+
+    policy_name = _extract_str(incident, "policy_name")
+    summary = _extract_str(incident, "summary")
+    resource_name = _extract_str(incident, "resource_name")
+    url = _extract_str(incident, "url")
+    started_at = _format_started_at(incident.get("started_at"))
+
+    content = (
+        f"{prefix} **{policy_name}** — {state}\n"
+        f"{summary}\n"
+        f"Resource: {resource_name}\n"
+        f"Started: {started_at}\n"
+        f"{url}"
+    )
+
+    if len(content) > _DISCORD_CONTENT_MAX:
+        content = content[:_DISCORD_CONTENT_TRUNCATE_AT] + "… (trunc)"
+
+    return {"content": content}
+
+
+# Emoji prefixes by state. None key covers both "state missing" and
+# "state value not in the OPEN/CLOSED set"; both render ❓ (U+2753).
+_STATE_PREFIXES: dict[str | None, str] = {
+    _OPEN: "\U0001f6a8",  # 🚨
+    _CLOSED: "✅",  # ✅
+    None: "❓",  # ❓
+}
+
+
+def _extract_incident(alert_payload: Any) -> dict[str, Any]:
+    """Return the dict to read incident fields from.
+
+    Three cases, in order: payload has a dict ``incident`` key → use it;
+    payload is a dict with fields at the top level → use it; anything
+    else (non-dict payload, dict with non-dict incident) → empty dict,
+    and every field extracted downstream falls back to ``_UNKNOWN``.
+    """
+    if not isinstance(alert_payload, dict):
+        return {}
+    incident = alert_payload.get("incident")
+    if isinstance(incident, dict):
+        return incident
+    # No `incident` key, or its value is a non-dict — treat the top
+    # level as the incident.
+    return alert_payload
+
+
+def _extract_str(incident: dict[str, Any], key: str) -> str:
+    """Return ``incident[key]`` as a string, or ``_UNKNOWN`` if missing.
+
+    Coerces scalars via ``str()``: Google sometimes sends unexpected
+    types during testing, and dropping information to ``(unknown)``
+    when the alert actually carried something wastes signal
+    (ADR 0007 §Consequences — "shim keeps the operator informed").
+    """
+    value = incident.get(key)
+    if value is None:
+        return _UNKNOWN
+    return str(value)
 
 
 def _format_started_at(epoch: Any) -> str:
@@ -74,4 +138,17 @@ def _format_started_at(epoch: Any) -> str:
     ``reshape_alert_to_discord`` stays readable; not part of the
     module's public surface.
     """
-    raise NotImplementedError
+    if isinstance(epoch, bool):
+        # ``bool`` is an ``int`` subclass; True/False are nonsense here.
+        return _UNKNOWN
+    if isinstance(epoch, int):
+        try:
+            return datetime.fromtimestamp(epoch, tz=UTC).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return _UNKNOWN
+    if isinstance(epoch, str):
+        try:
+            return datetime.fromtimestamp(int(epoch), tz=UTC).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return _UNKNOWN
+    return _UNKNOWN
