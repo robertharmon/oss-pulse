@@ -56,3 +56,21 @@ variable "github_repo_id" {
     error_message = "github_repo_id is the repository's numeric ID (1406578436); do not change without updating access matrix § 2."
   }
 }
+
+variable "terraform_state_bucket_name" {
+  type        = string
+  description = "Name of the Terraform state bucket. External: created by hand (DECISIONS § 1, access matrix § 3 — 'the one bucket Terraform doesn't manage'). Terraform binds IAM on it but does not own it; a `data` source would also work, but a bare name is enough for `google_storage_bucket_iam_member`."
+  default     = "osp-terraform-state"
+}
+
+variable "wif_pool_id" {
+  type        = string
+  description = "Workload Identity Pool ID (per project). Access matrix § 2 names this as `<pool>` in the principal-set paths; one value for both dev and prod pools."
+  default     = "oss-pulse-gh"
+}
+
+variable "wif_provider_id" {
+  type        = string
+  description = "Workload Identity Pool Provider ID (per pool). Distinct from the pool ID so the OIDC provider can be re-created without destroying the pool."
+  default     = "github"
+}
