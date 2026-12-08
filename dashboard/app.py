@@ -116,7 +116,19 @@ def _render_section(
     Satisfies roadmap M6's "a missing mart shows 'data unavailable'
     instead of a stack trace" criterion.
     """
-    raise NotImplementedError
+    st.header(header)
+    st.write(description)
+
+    try:
+        df = loader()
+    except Exception:  # UI boundary; graceful degradation per docstring.
+        st.warning(f"{unavailable_label} is unavailable.")
+        return
+
+    st.plotly_chart(chart_fn(df), width="stretch")
+    # Sentinel for AppTest: appears after plotly_chart, so it's only
+    # rendered when the chart succeeded. See tests/dashboard/test_app.py.
+    st.caption(f"Rendered {len(df)} rows from the fixture.")
 
 
 def main() -> None:
