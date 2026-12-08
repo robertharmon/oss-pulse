@@ -94,7 +94,7 @@ def partition_decorator_for_hour(expected_hour: datetime) -> str:
     """Format the ``$YYYYMMDDHH`` partition decorator BigQuery expects
     for an hour-aligned time-unit partition on a TIMESTAMP column.
     """
-    raise NotImplementedError
+    return expected_hour.strftime("$%Y%m%d%H")
 
 
 def partition_would_expire(
@@ -110,8 +110,14 @@ def partition_would_expire(
     partition expiration. Returns ``False`` when the table has no
     partition expiration (the backfill twin) or the hour is fresh
     enough. The caller refuses the load when this returns ``True``.
+
+    Boundary semantics are strict ``>`` (matches BigQuery's "older than
+    TTL" deletion rule): ``age == expiration_ms`` is NOT expired.
     """
-    raise NotImplementedError
+    if partition_expiration_ms is None:
+        return False
+    age_ms = (now - expected_hour).total_seconds() * 1000
+    return age_ms > partition_expiration_ms
 
 
 def load_hour(
@@ -148,4 +154,50 @@ def load_hour(
     This function does **not** write the audit row — that remains the
     responsibility of the orchestrator that chains s1 + s2.
     """
-    raise NotImplementedError
+    partition_expiration_ms = bq_client.get_partition_expiration_ms(raw_table_fqn)
+    if partition_would_expire(
+        expected_hour=expected_hour,
+        now=now,
+        partition_expiration_ms=partition_expiration_ms,
+    ):
+        return S2Result(
+            outcome="failed",
+            failure_mode="FM-13",
+            bq_load_job_id=None,
+            rows_loaded=None,
+            error_message=(
+                f"Refusing to load hour {expected_hour.isoformat()} into "
+                f"{raw_table_fqn}: partition would already be expired "
+                f"(age exceeds table's {partition_expiration_ms} ms expiration). "
+                "Use the backfill twin instead (data_contract.md §4.1)."
+            ),
+        )
+
+    load_outcome = bq_client.load_parquet_from_gcs(
+        gcs_uri=gcs_uri,
+        table_fqn=raw_table_fqn,
+        partition_date=partition_decorator_for_hour(expected_hour),
+        labels={"component": ingest_run_id},
+    )
+
+    if load_outcome.rows_loaded != parquet_rows:
+        return S2Result(
+            outcome="failed",
+            failure_mode="FM-14",
+            bq_load_job_id=load_outcome.bq_load_job_id,
+            rows_loaded=load_outcome.rows_loaded,
+            error_message=(
+                f"Reconciliation failed: parquet_rows={parquet_rows} but "
+                f"rows_loaded={load_outcome.rows_loaded}. Rows stay in raw; "
+                "staging ignores them (§4.2); next attempt's WRITE_TRUNCATE "
+                "replaces them."
+            ),
+        )
+
+    return S2Result(
+        outcome="success",
+        failure_mode=None,
+        bq_load_job_id=load_outcome.bq_load_job_id,
+        rows_loaded=load_outcome.rows_loaded,
+        error_message=None,
+    )

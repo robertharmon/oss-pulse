@@ -5,8 +5,6 @@
 
 # Ingest, roadmap M3
 FM-02
-FM-13
-FM-14
 FM-18
 
 # dbt and operations, roadmap M4 (FM-15, FM-16, FM-19) and M6 (FM-20)
