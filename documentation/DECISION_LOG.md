@@ -1,6 +1,6 @@
 # Decision Log
 
-> **16 sessions**, most recent 2026-12-08. A session-indexed history of
+> **17 sessions**, most recent 2026-12-08. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -25,6 +25,7 @@
 | 14 | 2026-12-07 | [M5 C5 Decomposition and ADR 0007 (Slack → Discord)](Session14_20261207_m5_c5_decomposition_and_adr0007.md) | Infrastructure & Cloud / Foundation & Governance |
 | 15 | 2026-12-07 | [M5 C5 Close-Out and M6 Dashboard End-to-End](Session15_20261207_m5_c5_closeout_and_m6_dashboard.md) | Infrastructure & Cloud / Orchestration & Observability / Foundation & Governance |
 | 16 | 2026-12-08 | [M6 Finish, M7 Docs Scaffolding, s2 Pure Logic](Session16_20261208_m6_m7_finish_and_s2_pure_logic.md) | Orchestration & Observability / Foundation & Governance / Data Ingestion / Infrastructure & Cloud |
+| 17 | 2026-12-08 | [M3 Chain Assembly, Hour-Loop Retry, Final Red-Team Plan](Session17_20261208_m3_chain_hour_loop_red_team_plan.md) | Data Ingestion / Foundation & Governance |
 
 ---
 
@@ -230,6 +231,27 @@ CLAUDE.md, ADRs, session docs.
   could hold the old address (prod state bucket doesn't exist; dev
   state is local and gitignored), but the explanatory comment makes
   it useful as documentation rather than mystery code.
+
+- **S17** `final red-team plan drafted` — The final red-team round
+  (end of M7, pre-cutover) targets the whole pipeline. What's the
+  attack plan?
+  New doc `docs/final_red_team_plan.md` (#119) enumerates ~14
+  attempts across six inter-stage boundaries: s1↔s2 handoff
+  (FM-13/FM-14/impossible-success), s2↔audit (credential leak into
+  error_message, attempt_number overflow), ingest↔dbt (FM-17 late
+  partition, backfill-twin ∪ raw deduplication), dbt↔marts (deleted
+  repos, mid-month language renames), dashboard↔marts (missing
+  yesterday fallback, mid-TRUNCATE snapshot isolation,
+  OSP_DASHBOARD_MODE=live without secret), alerting path (missing
+  policy_name, Discord 429, kill-switch racing in-flight alert).
+  Order-of-attempts recommendation (newest-code-first), stop rule
+  (3 clean in a row), expected outcome (0-2 bugs likely; flag if
+  >3), and explicit NOT-in-scope list. Targets 10 of 21 baseline
+  IDs. **Pattern worth repeating:** writing the attack plan pre-
+  round is an engineering artifact, not a doc chore — forced
+  enumeration of inter-stage boundaries surfaced failure modes
+  worth testing that an "attack the pipeline from scratch" approach
+  would have missed. Candidate for pre-writing M4's plan too.
 
 ## Subsystem: Infrastructure & Cloud
 
@@ -498,6 +520,27 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   lifecycle, soft delete off, uniform bucket-level access. Not having
   terraform locally forced a "CI is the authoritative verifier"
   posture that validated cleanly.
+
+- **S17** `chain + hour-loop pure logic` — With s2's pure logic in,
+  what's left on M3 that doesn't need dev BQ?
+  Two new modules (`chain.py`, `hour_loop.py`) complete the
+  agent-unblocked part of M3's ingest arc. `chain.py` (#117) threads
+  s1's `IngestResult` + s2's `S2Result` into one `raw_ingest_audit`
+  row via `merge_s1_s2` (same-instance return on no-op, `replace()`
+  on override; s1's I/O metadata preserved so the audit row shows
+  which stage broke) and `assemble_audit_row` (threads merge →
+  `compute_attempt_number` → `build_audit_row`). `hour_loop.py`
+  (#118) encodes contract §3.3's retry rule: walks the 24h window
+  before `previous_hour(now)`, excludes content-failure hours
+  (FM-06/09/12 need fix+replay), counts "failed schedule attempts
+  since last success" with the counter reset-on-success (matches
+  `compute_attempt_number`'s existing semantics; ambiguity pinned by
+  a test), skips at the 3-cap. 24 tests. After this session, every
+  pure-logic piece of M3 is in; the real `google-cloud-bigquery`
+  adapter, the BQ reader/writer wrappers, and the Cloud Run
+  entrypoint that wires s1+s2+chain+hour-loop together all wait for
+  dev BQ — each is <40 lines and better written alongside the
+  integration test.
 
 - **S16** `s2 pure logic` — Can s2's load-job orchestration be built
   without dev BigQuery, same recipe as s1 + audit?
