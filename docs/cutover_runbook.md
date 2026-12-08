@@ -397,33 +397,90 @@ osp_discord_webhook_url_prod --project=$PROD_PROJECT`).
 
 ---
 
-## 10. Dashboard
+## 10. Dashboard — Streamlit Community Cloud
 
-The Streamlit dashboard container deploys last. It reads the live marts
-once per hour (`@st.cache_data(ttl=3600)`).
+The dashboard deploys to **Streamlit Community Cloud**
+([ADR 0001](adr/0001-tech-stack.md)), not Cloud Run. Community Cloud
+clones the repo and runs `dashboard/app.py` on its own infrastructure
+for free; the trade-off is that it can't use Workload Identity
+Federation, so the app authenticates with a **hand-created SA key**
+(the one key-file exception in the project, `docs/security.md` §3.1).
+
+**Step 1 — Create the key for `osp-dashboard-prod`.**
 
 ```bash syntax-only
-# Build and deploy the dashboard as a Cloud Run service (not a job).
-gcloud run deploy osp-dashboard-prod \
-  --source=dashboard \
-  --region=$REGION --project=$PROD_PROJECT \
-  --set-env-vars=OSP_DASHBOARD_MODE=live,OSP_PROJECT=$PROD_PROJECT,OSP_DATASET=osp_analytics_prod \
-  --allow-unauthenticated
+# Terraform already created the SA (service_accounts.tf) and its
+# BQ bindings (iam.tf): dataViewer on osp_analytics_prod + jobUser
+# on the project. The key is created by hand because keys never
+# touch Terraform state (DECISIONS §5).
+gcloud iam service-accounts keys create /tmp/osp-dashboard-prod-key.json \
+  --iam-account=osp-dashboard-prod@$PROD_PROJECT.iam.gserviceaccount.com \
+  --project=$PROD_PROJECT
 ```
+
+Open `/tmp/osp-dashboard-prod-key.json` in a text editor — you'll
+paste the whole file into Streamlit secrets in step 3. **Delete the
+local copy as soon as step 3 is done; the key exists in exactly two
+places long-term: Google's IAM backend and Streamlit's app secrets.**
+
+**Step 2 — Create the Streamlit Community Cloud app.**
+
+1. Go to <https://share.streamlit.io/>, sign in with the GitHub
+   account that owns the repo.
+2. **New app** → select repo `$REPO`, branch `main`, main file path
+   `dashboard/app.py`.
+3. **Advanced settings → Python version:** 3.11 (match `pyproject.toml`).
+4. Don't deploy yet — click **Advanced settings → Secrets** next.
+
+**Step 3 — Paste secrets into Streamlit.**
+
+In the Secrets box, paste a TOML document shaped like this (values go
+in verbatim; the `gcp_service_account` block holds the entire key
+JSON as a TOML sub-table — Streamlit's canonical pattern for GCP SA
+keys):
+
+```toml
+OSP_DASHBOARD_MODE = "live"
+OSP_PROJECT = "oss-pulse-prod-2026"
+OSP_DATASET = "osp_analytics_prod"
+
+[gcp_service_account]
+type = "service_account"
+project_id = "oss-pulse-prod-2026"
+# ... every other field from /tmp/osp-dashboard-prod-key.json ...
+```
+
+Save. **Then delete `/tmp/osp-dashboard-prod-key.json` locally.**
+
+**Step 4 — Deploy and record the URL.**
+
+Click **Deploy**. Streamlit clones the repo, installs deps from
+`pyproject.toml`, and starts the app. First boot is ~2 minutes.
+
+Copy the app URL (looks like `https://<slug>.streamlit.app/`) and
+paste it into the **Live dashboard** line of `README.md` as a
+follow-up PR after cutover — this closes v1 §1.1 point 1.
 
 **Verify.**
 
-- [ ] `gcloud run services describe osp-dashboard-prod --region=$REGION
-  --project=$PROD_PROJECT --format='value(status.url)'` returns an https
-  URL.
-- [ ] Open the URL in a browser. All four charts render against real
-  data; no `st.warning("... is unavailable.")` messages.
+- [ ] App URL returns 200 in a browser.
+- [ ] All four charts render against real data; no
+  `st.warning("... is unavailable.")` messages.
 - [ ] Sanity-check one number by eye: trending-chart top repo should
   match what `bq query` returns.
+- [ ] `/tmp/osp-dashboard-prod-key.json` is **deleted**:
+  `ls /tmp/osp-dashboard-prod-key.json` returns "No such file."
+- [ ] `gcloud iam service-accounts keys list
+  --iam-account=osp-dashboard-prod@$PROD_PROJECT.iam.gserviceaccount.com
+  --project=$PROD_PROJECT` shows exactly one user-managed key with
+  today's date. Diary the 90-day rotation (`docs/security.md` §3).
 
-**Rollback.** `gcloud run services delete osp-dashboard-prod --region=$REGION
---project=$PROD_PROJECT`. The pipeline keeps running; the dashboard is a
-read-only consumer.
+**Rollback.** In Streamlit Community Cloud's app settings, **delete
+the app**. The SA + key remain; revoke the key with
+`gcloud iam service-accounts keys delete <KEY_ID>
+--iam-account=osp-dashboard-prod@$PROD_PROJECT.iam.gserviceaccount.com`
+if the rollback is because of a leak. The pipeline keeps running; the
+dashboard is a read-only consumer.
 
 ---
 
