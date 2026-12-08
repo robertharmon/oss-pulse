@@ -21,6 +21,14 @@
 # **Scheduler slot accounting:** three jobs, 3-of-3 free tier
 # (cost_model § 3). No dev Scheduler jobs; dev runs are the author's
 # hand-started executions.
+#
+# **`paused = true` with `ignore_changes = [paused]`** on every job:
+# the cutover runbook (stage 8) expects jobs to come up paused so the
+# author can prove the pipeline with a manual run before Scheduler
+# starts firing. After the author unpauses at cutover, Terraform must
+# NOT fight that change on subsequent applies — hence the lifecycle
+# ignore. Same pattern as the Cloud Run jobs' `ignore_changes` on
+# image + env.
 
 locals {
   # Cloud Run v2 API endpoint for run-job executions. Both dev and
@@ -37,6 +45,7 @@ resource "google_cloud_scheduler_job" "osp_ingest_hourly" {
   schedule    = "15 * * * *" # per ADR 0003 § 2 — 10 min after files go live
   time_zone   = "Etc/UTC"
   description = "Hourly trigger for osp-ingest-prod (ADR 0003)."
+  paused      = true
 
   retry_config {
     retry_count = 0
@@ -50,6 +59,10 @@ resource "google_cloud_scheduler_job" "osp_ingest_hourly" {
       service_account_email = google_service_account.osp_scheduler_prod.email
     }
   }
+
+  lifecycle {
+    ignore_changes = [paused]
+  }
 }
 
 # --- Daily dbt ---
@@ -61,6 +74,7 @@ resource "google_cloud_scheduler_job" "osp_dbt_daily" {
   schedule    = "30 1 * * *" # per cost_model § 8.1 — 01:30 UTC
   time_zone   = "Etc/UTC"
   description = "Daily trigger for osp-dbt-prod (ADR 0003, cost_model § 8.1)."
+  paused      = true
 
   retry_config {
     retry_count = 0
@@ -74,6 +88,10 @@ resource "google_cloud_scheduler_job" "osp_dbt_daily" {
       service_account_email = google_service_account.osp_scheduler_prod.email
     }
   }
+
+  lifecycle {
+    ignore_changes = [paused]
+  }
 }
 
 # --- Weekly language lookup (ADR 0006) ---
@@ -85,6 +103,7 @@ resource "google_cloud_scheduler_job" "osp_language_weekly" {
   schedule    = "0 2 * * 1" # per ADR 0006 § 1 — Mondays 02:00 UTC
   time_zone   = "Etc/UTC"
   description = "Weekly trigger for osp-language-prod (ADR 0006)."
+  paused      = true
 
   retry_config {
     retry_count = 0
@@ -97,6 +116,10 @@ resource "google_cloud_scheduler_job" "osp_language_weekly" {
     oauth_token {
       service_account_email = google_service_account.osp_scheduler_prod.email
     }
+  }
+
+  lifecycle {
+    ignore_changes = [paused]
   }
 }
 
