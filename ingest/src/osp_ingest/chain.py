@@ -28,7 +28,13 @@ Spec:
 
 from __future__ import annotations
 
-from osp_ingest.raw_ingest_audit import AuditRow
+from dataclasses import replace
+
+from osp_ingest.raw_ingest_audit import (
+    AuditRow,
+    build_audit_row,
+    compute_attempt_number,
+)
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import IngestResult
 from osp_ingest.s2_gharchive_gcs_parquet_to_bq_raw import S2Result
 
@@ -56,7 +62,14 @@ def merge_s1_s2(
 
     Pure w.r.t. everything — frozen dataclasses only, no I/O.
     """
-    raise NotImplementedError
+    if s2_result is None or s2_result.outcome == "success":
+        return s1_result
+    return replace(
+        s1_result,
+        outcome=s2_result.outcome,
+        failure_mode=s2_result.failure_mode,
+        error_message=s2_result.error_message,
+    )
 
 
 def assemble_audit_row(
@@ -92,7 +105,17 @@ def assemble_audit_row(
     Spec: data_contract.md §4.5 (``raw_ingest_audit`` grain + column
     semantics), §4.6 FM-13 / FM-14 (s2 overrides when s1 succeeds).
     """
-    raise NotImplementedError
+    merged = merge_s1_s2(s1_result, s2_result)
+    attempt_number = compute_attempt_number(prior_attempts, trigger=s1_result.trigger)
+    rows_loaded = s2_result.rows_loaded if s2_result is not None else None
+    bq_load_job_id = s2_result.bq_load_job_id if s2_result is not None else None
+    return build_audit_row(
+        merged,
+        attempt_number=attempt_number,
+        rows_loaded=rows_loaded,
+        bq_load_job_id=bq_load_job_id,
+        http_status=http_status,
+    )
 
 
 __all__ = ["assemble_audit_row", "merge_s1_s2"]
