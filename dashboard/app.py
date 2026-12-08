@@ -20,6 +20,7 @@ from osp_dashboard.charts.contributor_concentration import (
     contributor_concentration_chart,
 )
 from osp_dashboard.charts.language_share import language_share_chart
+from osp_dashboard.charts.time_of_day import time_of_day_chart
 from osp_dashboard.charts.trending import trending_chart
 from osp_dashboard.data import get_data_source
 
@@ -79,6 +80,13 @@ def _load_concentration_mart() -> pd.DataFrame:
     )
 
 
+@st.cache_data(ttl=3600)
+def _load_time_of_day_mart() -> pd.DataFrame:
+    """Load mart_time_of_day_activity (non-snapshot — no `as_of_date`)."""
+    source = get_data_source()
+    return source.load_mart("mart_time_of_day_activity")
+
+
 def main() -> None:
     st.set_page_config(page_title="oss-pulse", layout="wide")
 
@@ -125,6 +133,18 @@ def main() -> None:
     df_concentration = _load_concentration_mart()
     st.plotly_chart(contributor_concentration_chart(df_concentration), width="stretch")
     st.caption(f"Rendered {len(df_concentration)} rows from the fixture.")
+
+    st.header("Time-of-day activity patterns")
+    st.write(
+        "Distribution of PRs opened, PRs merged, issues opened, and "
+        "stars by hour of day (UTC), split by primary language "
+        "(data_contract.md §5.6). A rough geography proxy — European "
+        "and American working-hours peaks will show up here."
+    )
+
+    df_time = _load_time_of_day_mart()
+    st.plotly_chart(time_of_day_chart(df_time), width="stretch")
+    st.caption(f"Rendered {len(df_time)} rows from the fixture.")
 
 
 if __name__ == "__main__":
