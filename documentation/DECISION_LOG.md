@@ -1,6 +1,6 @@
 # Decision Log
 
-> **14 sessions**, most recent 2026-12-07. A session-indexed history of
+> **15 sessions**, most recent 2026-12-07. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -23,6 +23,7 @@
 | 12 | 2026-12-07 | [`raw_ingest_audit` Schema, Attempt Rule, Log Rule](Session12_20261207_raw_ingest_audit_rules.md) | Data Ingestion |
 | 13 | 2026-12-07 | [M3/M4 Pure-Logic Burn-Down and the M5 Terraform Start](Session13_20261207_m3_m4_pure_logic_m5_scaffold.md) | Data Ingestion / Analytics & Modeling / Infrastructure & Cloud / Foundation & Governance |
 | 14 | 2026-12-07 | [M5 C5 Decomposition and ADR 0007 (Slack → Discord)](Session14_20261207_m5_c5_decomposition_and_adr0007.md) | Infrastructure & Cloud / Foundation & Governance |
+| 15 | 2026-12-07 | [M5 C5 Close-Out and M6 Dashboard End-to-End](Session15_20261207_m5_c5_closeout_and_m6_dashboard.md) | Infrastructure & Cloud / Orchestration & Observability / Foundation & Governance |
 
 ---
 
@@ -395,6 +396,30 @@ state.
   when local `=`-alignment eyeballing or description-length check
   missed something.
 
+- **S15** `M5 closed` — What finishes the C5 Terraform decomposition,
+  and does the B11 verifier trio earn its keep at solo-author scale?
+  Three PRs close M5: kill-switch surround (#100) brings the
+  pre-existing Cloud Function under Terraform without colliding with
+  `deploy.sh`'s packaging — Terraform owns topic + function resource +
+  SA + IAM; `deploy.sh` keeps packaging and uploading the zip; the
+  `source` block references the GCS object by name, not content hash,
+  so there's no drift at plan time. Alert pipeline (#101) adds
+  `google_monitoring_notification_channel` → `google_pubsub_topic`
+  (`osp_alerts_prod`) → `google_cloudfunctions2_function` (router
+  shell, source managed outside Terraform), plus the Monitoring
+  service agent as `pubsub.publisher` on the alert topic and the
+  router SA as `secretmanager.secretAccessor` on the Discord webhook
+  secret. The Monitoring agent email `service-<project-number>@gcp-sa-monitoring.iam.gserviceaccount.com`
+  is computed from `data.google_project.current.number`. Terraform now
+  declares every resource the access matrix names. Separately, **B11
+  verifiers formally deferred past v1 (#103)** with written rationale
+  (`docs/verifier_deferral_rationale.md`): at solo-author scale with
+  the matrix preamble pattern + CODEOWNERS + author-every-PR, the
+  drift surface the verifiers would catch is already covered by
+  process. Verifiers are additive — write them in month 2 of v1.1
+  for team scale; running them now would catch nothing not already
+  caught.
+
 ## Subsystem: Data Ingestion
 
 Fetchers, raw landing, Parquet schema, retries, backfill.
@@ -534,6 +559,34 @@ Scheduling, retries, alerting, dashboards, consumer layer.
   (runs, can't pass overrides); replays and backfills are author-started
   executions. Scheduler timeouts became moot; the build's window is
   capped so every build fits the 6 GiB per-identity quota.
+
+- **S15** `M6 end-to-end on fixtures` — Does the dashboard actually
+  render the four README questions, and how do we test a Streamlit app
+  when `AppTest` has no `plotly_chart` accessor?
+  Five PRs burn down M6 chart-by-chart, each stub → red → green:
+  trending bar chart (#104), data layer (#105), language share line
+  chart (#106), contributor concentration scatter (#107), time-of-day
+  2×2 heatmap grid (#108). `app.py` now renders all four against
+  fixtures end-to-end. **Data layer (#105)** — `DashboardData` Protocol
+  with `MockDashboardData(fixtures_dir)` reading CSV and
+  `BigQueryDashboardData(project_id, dataset_id)` delegating to
+  `pandas_gbq.read_gbq` as a module attribute (so tests
+  `patch("osp_dashboard.data.pandas_gbq.read_gbq")` without import-timing
+  concerns). `get_data_source()` factory dispatches on
+  `OSP_DASHBOARD_MODE` (mock | live); `KNOWN_MARTS` bounds the mart
+  argument against SQL injection. **The AppTest workaround that scaled
+  to four charts:** add `st.caption(f"Rendered {len(df)} rows from the
+  fixture.")` after each `st.plotly_chart`. The caption fires only if
+  the chart didn't raise. Integration test asserts `len(at.main.caption)
+  >= N` for N charts; works for any chart count. Also validated in
+  #105: `getattr(obj, "attr")` types as `Any` and lets a test-only
+  commit reference fields that only exist after the green commit —
+  resolves the mypy + commit-paths split deadlock without
+  `# type: ignore`. Separately, **the alerting router's pure-logic
+  reshape landed (#102)**: a dict-to-dict transformer that turns a
+  Cloud Monitoring alert payload into a Discord `{"content": "..."}`
+  body; I/O wrap at cutover. M6 is now visually end-to-end on mocked
+  data; container + Cloud Run deploy wait on cutover.
 
 ---
 
