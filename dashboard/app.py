@@ -12,9 +12,13 @@ Open http://localhost:8501 in a browser.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
+
+# plotly ships no py.typed marker.
+import plotly.graph_objects as go  # type: ignore[import-untyped]
 import streamlit as st
 from osp_dashboard.charts.contributor_concentration import (
     contributor_concentration_chart,
@@ -87,6 +91,46 @@ def _load_time_of_day_mart() -> pd.DataFrame:
     return source.load_mart("mart_time_of_day_activity")
 
 
+def _render_section(
+    *,
+    header: str,
+    description: str,
+    loader: Callable[[], pd.DataFrame],
+    chart_fn: Callable[[pd.DataFrame], go.Figure],
+    unavailable_label: str,
+) -> None:
+    """Render one chart section with graceful fallback on load failure.
+
+    Renders the header and description, calls ``loader()`` to get the
+    mart DataFrame, calls ``chart_fn(df)`` to get the Plotly figure,
+    and renders chart + sentinel caption. If the loader raises (missing
+    fixture CSV, malformed CSV, BigQuery error at cutover), the section
+    renders ``st.warning`` with ``unavailable_label`` instead — no stack
+    trace, no empty chart, no silent failure.
+
+    Catching at the UI boundary is a deliberate exception to the
+    pipeline-wide fail-fast philosophy (DECISIONS §6): the dashboard
+    serves humans, so a missing mart should degrade gracefully rather
+    than crash the page.
+
+    Satisfies roadmap M6's "a missing mart shows 'data unavailable'
+    instead of a stack trace" criterion.
+    """
+    st.header(header)
+    st.write(description)
+
+    try:
+        df = loader()
+    except Exception:  # UI boundary; graceful degradation per docstring.
+        st.warning(f"{unavailable_label} is unavailable.")
+        return
+
+    st.plotly_chart(chart_fn(df), width="stretch")
+    # Sentinel for AppTest: appears after plotly_chart, so it's only
+    # rendered when the chart succeeded. See tests/dashboard/test_app.py.
+    st.caption(f"Rendered {len(df)} rows from the fixture.")
+
+
 def main() -> None:
     st.set_page_config(page_title="oss-pulse", layout="wide")
 
@@ -97,54 +141,53 @@ def main() -> None:
         "fixture data until the cutover."
     )
 
-    st.header("Trending repos this week")
-    st.write(
-        "Repos with the largest week-over-week increase in stars, PRs "
-        "opened, and PRs merged (data_contract.md §5.3)."
+    _render_section(
+        header="Trending repos this week",
+        description=(
+            "Repos with the largest week-over-week increase in stars, PRs "
+            "opened, and PRs merged (data_contract.md §5.3)."
+        ),
+        loader=_load_trending_mart,
+        chart_fn=trending_chart,
+        unavailable_label="Trending repos data",
     )
 
-    df_trending = _load_trending_mart()
-    st.plotly_chart(trending_chart(df_trending), width="stretch")
-
-    # Sentinel for AppTest: appears after `plotly_chart`, so it's only
-    # rendered when the chart succeeded. Lets the integration test
-    # assert "chart rendered" without inspecting the chart element
-    # itself (AppTest's typed accessors don't cover `plotly_chart`).
-    st.caption(f"Rendered {len(df_trending)} rows from the fixture.")
-
-    st.header("Language contributor share, month over month")
-    st.write(
-        "Share of unique contributors (PR openers + mergers) touching "
-        "each language (data_contract.md §5.4)."
+    _render_section(
+        header="Language contributor share, month over month",
+        description=(
+            "Share of unique contributors (PR openers + mergers) touching "
+            "each language (data_contract.md §5.4)."
+        ),
+        loader=_load_language_share_mart,
+        chart_fn=language_share_chart,
+        unavailable_label="Language share data",
     )
 
-    df_language = _load_language_share_mart()
-    st.plotly_chart(language_share_chart(df_language), width="stretch")
-    st.caption(f"Rendered {len(df_language)} rows from the fixture.")
-
-    st.header("Contributor concentration per repo")
-    st.write(
-        "Gini coefficient of PR-opener distribution over the trailing "
-        "90 days, one point per repo (data_contract.md §5.5). High "
-        "Gini + many openers = concentrated work in a busy repo; "
-        "low Gini + few openers = small-but-balanced project."
+    _render_section(
+        header="Contributor concentration per repo",
+        description=(
+            "Gini coefficient of PR-opener distribution over the trailing "
+            "90 days, one point per repo (data_contract.md §5.5). High "
+            "Gini + many openers = concentrated work in a busy repo; "
+            "low Gini + few openers = small-but-balanced project."
+        ),
+        loader=_load_concentration_mart,
+        chart_fn=contributor_concentration_chart,
+        unavailable_label="Contributor concentration data",
     )
 
-    df_concentration = _load_concentration_mart()
-    st.plotly_chart(contributor_concentration_chart(df_concentration), width="stretch")
-    st.caption(f"Rendered {len(df_concentration)} rows from the fixture.")
-
-    st.header("Time-of-day activity patterns")
-    st.write(
-        "Distribution of PRs opened, PRs merged, issues opened, and "
-        "stars by hour of day (UTC), split by primary language "
-        "(data_contract.md §5.6). A rough geography proxy — European "
-        "and American working-hours peaks will show up here."
+    _render_section(
+        header="Time-of-day activity patterns",
+        description=(
+            "Distribution of PRs opened, PRs merged, issues opened, and "
+            "stars by hour of day (UTC), split by primary language "
+            "(data_contract.md §5.6). A rough geography proxy — European "
+            "and American working-hours peaks will show up here."
+        ),
+        loader=_load_time_of_day_mart,
+        chart_fn=time_of_day_chart,
+        unavailable_label="Time-of-day data",
     )
-
-    df_time = _load_time_of_day_mart()
-    st.plotly_chart(time_of_day_chart(df_time), width="stretch")
-    st.caption(f"Rendered {len(df_time)} rows from the fixture.")
 
 
 if __name__ == "__main__":
