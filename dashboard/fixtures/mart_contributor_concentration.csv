@@ -1,0 +1,16 @@
+repo_id,repo_name,as_of_date,distinct_pr_openers_90d,total_prs_opened_90d,gini
+101,anthropic/claude-code,2026-12-06,214,1842,0.54
+102,ollama/ollama,2026-12-06,312,2104,0.48
+103,langchain-ai/langchain,2026-12-06,189,987,0.52
+104,apache/airflow,2026-12-06,476,2938,0.44
+105,dbt-labs/dbt-core,2026-12-06,98,418,0.41
+106,denoland/deno,2026-12-06,67,312,0.38
+107,microsoft/vscode,2026-12-06,827,4931,0.62
+108,streamlit/streamlit,2026-12-06,54,241,0.33
+109,duckdb/duckdb,2026-12-06,81,287,0.47
+110,pandas-dev/pandas,2026-12-06,342,1587,0.58
+111,python/cpython,2026-12-06,268,1294,0.71
+112,getsentry/sentry,2026-12-06,112,692,0.49
+113,rust-lang/rust,2026-12-06,428,2871,0.56
+114,facebook/react,2026-12-06,151,628,0.43
+115,torvalds/linux,2026-12-06,89,214,0.82

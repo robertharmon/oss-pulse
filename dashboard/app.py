@@ -16,6 +16,9 @@ from datetime import UTC, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
+from osp_dashboard.charts.contributor_concentration import (
+    contributor_concentration_chart,
+)
 from osp_dashboard.charts.language_share import language_share_chart
 from osp_dashboard.charts.trending import trending_chart
 from osp_dashboard.data import get_data_source
@@ -61,6 +64,21 @@ def _load_language_share_mart() -> pd.DataFrame:
     return source.load_mart("mart_language_share")
 
 
+@st.cache_data(ttl=3600)
+def _load_concentration_mart() -> pd.DataFrame:
+    """Load mart_contributor_concentration for the latest `as_of_date`.
+
+    Snapshot mart; same `as_of_date` as the trending chart so the
+    fixture-date caveat in `_latest_snapshot_date`'s docstring applies
+    identically.
+    """
+    source = get_data_source()
+    return source.load_mart(
+        "mart_contributor_concentration",
+        as_of_date=_latest_snapshot_date().date(),
+    )
+
+
 def main() -> None:
     st.set_page_config(page_title="oss-pulse", layout="wide")
 
@@ -95,6 +113,18 @@ def main() -> None:
     df_language = _load_language_share_mart()
     st.plotly_chart(language_share_chart(df_language), width="stretch")
     st.caption(f"Rendered {len(df_language)} rows from the fixture.")
+
+    st.header("Contributor concentration per repo")
+    st.write(
+        "Gini coefficient of PR-opener distribution over the trailing "
+        "90 days, one point per repo (data_contract.md §5.5). High "
+        "Gini + many openers = concentrated work in a busy repo; "
+        "low Gini + few openers = small-but-balanced project."
+    )
+
+    df_concentration = _load_concentration_mart()
+    st.plotly_chart(contributor_concentration_chart(df_concentration), width="stretch")
+    st.caption(f"Rendered {len(df_concentration)} rows from the fixture.")
 
 
 if __name__ == "__main__":

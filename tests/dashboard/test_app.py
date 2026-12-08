@@ -35,9 +35,10 @@ def test_app_renders_sentinel_after_chart() -> None:
     at.run()
     # The "Rendered N rows from the fixture." caption in app.py comes
     # AFTER st.plotly_chart, once per chart section. On this branch the
-    # trending chart is implemented (first caption fires) but the
-    # language-share chart's stub raises NotImplementedError before its
-    # caption is reached — so only one "Rendered" caption is present
-    # and the `>= 2` assertion fails red against the stub.
+    # trending and language-share charts are implemented (first two
+    # captions fire) but the contributor-concentration stub raises
+    # NotImplementedError before its caption is reached — so only two
+    # "Rendered" captions are present and the `>= 3` assertion fails
+    # red against the stub.
     rendered_count = sum(1 for c in at.main.caption if "Rendered" in str(c.value))
-    assert rendered_count >= 2
+    assert rendered_count >= 3
