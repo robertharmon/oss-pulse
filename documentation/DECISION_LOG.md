@@ -1,6 +1,6 @@
 # Decision Log
 
-> **15 sessions**, most recent 2026-12-07. A session-indexed history of
+> **16 sessions**, most recent 2026-12-08. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -24,6 +24,7 @@
 | 13 | 2026-12-07 | [M3/M4 Pure-Logic Burn-Down and the M5 Terraform Start](Session13_20261207_m3_m4_pure_logic_m5_scaffold.md) | Data Ingestion / Analytics & Modeling / Infrastructure & Cloud / Foundation & Governance |
 | 14 | 2026-12-07 | [M5 C5 Decomposition and ADR 0007 (Slack → Discord)](Session14_20261207_m5_c5_decomposition_and_adr0007.md) | Infrastructure & Cloud / Foundation & Governance |
 | 15 | 2026-12-07 | [M5 C5 Close-Out and M6 Dashboard End-to-End](Session15_20261207_m5_c5_closeout_and_m6_dashboard.md) | Infrastructure & Cloud / Orchestration & Observability / Foundation & Governance |
+| 16 | 2026-12-08 | [M6 Finish, M7 Docs Scaffolding, s2 Pure Logic](Session16_20261208_m6_m7_finish_and_s2_pure_logic.md) | Orchestration & Observability / Foundation & Governance / Data Ingestion / Infrastructure & Cloud |
 
 ---
 
@@ -498,6 +499,32 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   terraform locally forced a "CI is the authoritative verifier"
   posture that validated cleanly.
 
+- **S16** `s2 pure logic` — Can s2's load-job orchestration be built
+  without dev BigQuery, same recipe as s1 + audit?
+  Yes. One stub→red→green PR (#115) landed s2's pure logic behind a
+  `BQClient` Protocol with two methods (`get_partition_expiration_ms`,
+  `load_parquet_from_gcs`). Three function surfaces:
+  `partition_decorator_for_hour` (strftime `$%Y%m%d%H`),
+  `partition_would_expire` (FM-13 pre-check; strict `>` boundary;
+  returns `False` on `partition_expiration_ms is None` for the
+  backfill twin), and `load_hour` (pre-flight FM-13 refusal that
+  never issues the load call; load with `labels={"component":
+  ingest_run_id}` per cost_model §10; FM-14 reconciliation that
+  populates `bq_load_job_id` and `rows_loaded` when the load
+  happened but reconciliation failed — distinct from FM-13's all-None
+  result). Tests use a hand-rolled `FakeBQClient` dataclass (not
+  `unittest.mock`), so FM-13's "load never called" invariant is a
+  direct assertion on the fake's call counter. 15 tests, red-proof
+  15/15, baseline shrinks from 23 IDs to 21 (FM-13 and FM-14 earned
+  tests). Audit-row writing, chain orchestrator, hour-loop retry,
+  and the real `google-cloud-bigquery` adapter all deferred — chain
+  + hour-loop are the natural next pure-logic PR; the real adapter
+  waits for dev BQ. **Pattern worth repeating:** declare the Protocol
+  *in the module that needs the operations*, never import the vendor
+  SDK directly; keep pure-logic PRs green against an in-test fake;
+  the vendor adapter becomes a thin boring wrapper at integration
+  time.
+
 ## Subsystem: Analytics & Modeling
 
 dbt staging / intermediate / marts, data quality tests, lineage, grain
@@ -559,6 +586,31 @@ Scheduling, retries, alerting, dashboards, consumer layer.
   (runs, can't pass overrides); replays and backfills are author-started
   executions. Scheduler timeouts became moot; the build's window is
   capped so every build fits the 6 GiB per-identity quota.
+
+- **S16** `M6 complete, M7 docs scaffolded` — Does the dashboard
+  degrade gracefully when a mart is missing, and what does the
+  cutover runbook actually need to say?
+  M6's third sub-criterion (missing-mart fallback) landed in #110 via
+  a new `_render_section(header, description, loader, chart_fn,
+  unavailable_label)` helper that catches at the UI boundary and
+  renders `st.warning` instead of letting the exception crash
+  Streamlit's render. Broad `except Exception` is bounded to this
+  one UI function — DECISIONS §6's fail-fast rule holds for the
+  pipeline; the UI boundary is where graceful degradation lives. The
+  test-writer surfaced a non-obvious patching path (`AppTest.from_file`
+  makes `app.*` patches land too late; patch one layer up at
+  `osp_dashboard.data.get_data_source`). Separately, the cutover
+  runbook (#111) landed with 11 stages, each with explicit Verify +
+  Rollback blocks; writing it surfaced two defects that landed as
+  same-session PRs: Scheduler jobs would default to ENABLED on first
+  apply (#113: `paused = true` + `lifecycle.ignore_changes = [paused]`,
+  same pattern as Cloud Run jobs' `image + env`), and stage 10
+  deployed to the wrong host — Cloud Run instead of Streamlit
+  Community Cloud per ADR 0001 (#114, with memory saved: grep ADRs
+  before any deploy/infra PR). README rewrite (#112) answers roadmap
+  §1.1 point 6's five questions — "what, which, where, how data
+  flows, how correctness is checked." The formal reviewer-subagent
+  test for that point is deferred to pre-cutover.
 
 - **S15** `M6 end-to-end on fixtures` — Does the dashboard actually
   render the four README questions, and how do we test a Streamlit app
