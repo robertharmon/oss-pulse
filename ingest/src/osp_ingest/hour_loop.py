@@ -33,7 +33,7 @@ Spec:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from osp_ingest.raw_ingest_audit import AuditRow
 
@@ -53,7 +53,7 @@ _MAX_FAILED_SCHEDULE_ATTEMPTS = 3
 
 def truncate_to_hour(ts: datetime) -> datetime:
     """Return ``ts`` truncated to the top of its hour, preserving tzinfo."""
-    raise NotImplementedError
+    return ts.replace(minute=0, second=0, microsecond=0)
 
 
 def previous_hour(now: datetime) -> datetime:
@@ -63,7 +63,7 @@ def previous_hour(now: datetime) -> datetime:
     function so the entrypoint has a single named thing to call for "the
     hour I'm here to ingest."
     """
-    raise NotImplementedError
+    return truncate_to_hour(now) - timedelta(hours=1)
 
 
 def hours_to_retry(
@@ -100,7 +100,53 @@ def hours_to_retry(
     filters by ``event_hour`` itself, so the caller's `tabledata.list`
     reader can be generous on what it returns.
     """
-    raise NotImplementedError
+    prev_hour = previous_hour(now)
+    window_start = prev_hour - timedelta(hours=lookback_hours)
+
+    rows_by_hour: dict[datetime, list[AuditRow]] = {}
+    for row in audit_rows:
+        if window_start <= row.event_hour < prev_hour:
+            rows_by_hour.setdefault(row.event_hour, []).append(row)
+
+    result: list[datetime] = []
+    cursor = window_start
+    while cursor < prev_hour:
+        rows = rows_by_hour.get(cursor, [])
+
+        # Content failures reproduce deterministically — need a fix +
+        # manual replay, not an auto-retry.
+        if any(r.failure_mode in CONTENT_FAILURE_MODES for r in rows):
+            cursor += timedelta(hours=1)
+            continue
+
+        # "Failed scheduled attempts since its last success" per §3.3.
+        # Walk chronologically; each success resets the counter; each
+        # schedule-trigger failure after increments it. Non-schedule
+        # failures (replay/backfill) don't count toward the cap.
+        ordered = sorted(rows, key=lambda r: r.started_at)
+        failures_since_success = 0
+        has_success = False
+        for row in ordered:
+            if row.outcome == "success":
+                failures_since_success = 0
+                has_success = True
+            elif row.trigger == "schedule":
+                failures_since_success += 1
+
+        # Hit the cap: auto-retries stop; author replays by hand.
+        if failures_since_success >= _MAX_FAILED_SCHEDULE_ATTEMPTS:
+            cursor += timedelta(hours=1)
+            continue
+
+        # Latest state is "clean after a success" — nothing to do.
+        if has_success and failures_since_success == 0:
+            cursor += timedelta(hours=1)
+            continue
+
+        result.append(cursor)
+        cursor += timedelta(hours=1)
+
+    return result
 
 
 __all__ = [
