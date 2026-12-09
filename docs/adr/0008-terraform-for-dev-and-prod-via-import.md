@@ -1,0 +1,263 @@
+# ADR 0008 — Terraform owns both dev and prod; dev resources adopted via `terraform import`
+
+> **Status:** Proposed (execution deferred until the HashiCorp CI
+> breach advisory clears — see §Execution timing)
+> **Date:** 2026-12-09
+> **Authors:** Robert Harmon
+> **Amends:** `docs/author_setup.md` §2.2 (dev resources will transition
+> from manually created to Terraform-managed); extends
+> [ADR 0002](0002-agentic-build-out-and-isolated-dev.md) §2 (the "same
+> module manages both projects" shape was always the intent — this ADR
+> makes that explicit and names the adoption mechanism).
+
+## Context
+
+**The current state is operationally inconsistent.** Dev resources
+were created manually via `gcloud` and `bq` in Session 09
+(2026-12-01) when Terraform wasn't yet scaffolded. Terraform was
+then written (Sessions 14-15, PRs #88-#102) declaring both dev and
+prod resources in a single module. But `terraform apply` has never
+been run against dev — only `terraform plan` in CI. So:
+
+- Dev resources exist in GCP from Session 09's manual creation.
+- The same resources are declared in `terraform/*.tf` with
+  `provider = google.dev`.
+- Terraform's state for dev is empty — Terraform doesn't know the
+  dev resources exist.
+- Every dev-aliased resource in the module is therefore both
+  "declared but not applied" and "existing but not state-tracked."
+
+**Running `terraform apply` as-is would fail or cause harm.** It would
+hit "already exists" errors on resources Session 09 created, or
+worse — if Terraform's declaration drifted from reality, delete and
+recreate them.
+
+**The project's portfolio framing calls for Terraform on both envs.**
+ADR 0001 names Terraform as the IaC layer; `README.md` and
+`CLAUDE.md` describe the stack that way. A reviewer looking at the
+repo today sees Terraform declaring dev resources and no evidence of
+a dev apply — reads as "author bolted on Terraform late and didn't
+finish."
+
+**Dev is the right place to prove the Terraform story.** Dev is
+reversible, cheap, and `terraform destroy`-able. Prod bring-up at
+cutover is boring in exactly the proportion to how much of the apply
+flow has already been exercised against dev.
+
+**The HashiCorp CI breach** (announced 2026-12-05, advisory
+HCSEC-2026-64) creates a short-term pause on *any* Terraform work:
+HashiCorp asks users to avoid automated upgrades, and third-party
+researchers (Aikido) report release signing keys among the exfiltrated
+material. This ADR's **decision** doesn't depend on the breach, but
+**execution timing** does.
+
+## Decision
+
+**Terraform owns every oss-pulse GCP resource in both dev and prod.
+Session 09's manually created dev resources are adopted into Terraform
+state via `terraform import`, not deleted and recreated.**
+
+Specifically:
+
+1. **Single Terraform module manages both projects**, using the
+   already-configured `google.dev` and `google.prod` provider aliases
+   (`terraform/providers.tf`).
+2. **Dev resources are adopted, not re-created.** `terraform import`
+   runs for each existing Session 09 resource, binding the Terraform
+   state entry to the already-existing GCP object. No destroy / create
+   cycle on dev.
+3. **From the first successful dev apply onward, dev changes go through
+   PRs** — same review bar as prod. `author_setup.md` stops being the
+   path for dev modifications; it becomes historical documentation
+   covering the one-time Session 09 bring-up.
+4. **A committed `.terraform.lock.hcl`** pins exact provider versions
+   and checksums (currently missing from the repo). First
+   `terraform init` in a trusted environment produces the lock; all
+   subsequent `init`s are reproducible and tamper-detectable.
+5. **The `author_setup.md` "manual dev creation" procedures stay in
+   the doc as historical record**, with a header note pointing at this
+   ADR and at the import PRs that superseded them.
+
+## Resources to import
+
+The six dev resources Session 09 created manually, plus the Pub/Sub
+topic from §2.1 that the kill switch subscribes to:
+
+| GCP resource | Terraform address (preliminary) | Source of truth |
+|---|---|---|
+| Project `oss-pulse-dev-2026` | `data.google_project.dev` | Already a `data` source — no import needed. |
+| Pub/Sub topic `osp-budget-dev` | *(not declared)* | Budget-alerts topic; add declaration + import together. |
+| SA `osp-builder-dev` | `google_service_account.osp_builder_dev` | `terraform/service_accounts.tf` |
+| SA `osp-ci-dev` | `google_service_account.osp_ci_dev` | `terraform/service_accounts.tf` |
+| SA `osp-killswitch-dev` | *(declared)* | `terraform/service_accounts.tf` |
+| Bucket `osp-raw-events-dev` | `google_storage_bucket.osp_raw_events_dev` | `terraform/buckets.tf` |
+| WIF pool `github` (dev) | `google_iam_workload_identity_pool.github_dev` | `terraform/wif.tf` |
+| WIF provider `github-oidc` (dev) | `google_iam_workload_identity_pool_provider.github_oidc_dev` | `terraform/wif.tf` |
+| Kill-switch function `osp-killswitch-dev` | `google_cloudfunctions2_function.osp_killswitch_dev` | `terraform/killswitch.tf` |
+| Every IAM binding Session 09 attached | various `google_*_iam_member` | `terraform/iam.tf` |
+
+**Datasets NOT yet created:** `osp_raw_dev` and `osp_staging_dev` don't
+exist yet (only `osp_analytics_dev`, auto-created by dbt's hello-world
+in Session 10). These become **fresh `terraform apply` creates**
+during the first dev apply, not imports — aligning with the
+`terraform/datasets.tf` declarations.
+
+## Alternatives considered
+
+### Alternative A — Formalize "dev = manual, prod = Terraform"
+
+Accept the Session 09 pattern as intentional. Delete (or disable)
+dev-aliased resources from Terraform. Dev changes continue via
+`gcloud`/`bq` runbook steps in `author_setup.md`.
+
+- **Pros.** No import work. No breach-timing dependency. Simpler
+  Terraform module.
+- **Cons.** Weakens the portfolio story (ADR 0001 says IaC for GCP;
+  dev not being IaC-managed makes that claim half-true). No drift
+  detection on dev. Reproducibility of dev depends on the author's
+  `gcloud` muscle memory + the runbook staying up to date. Loses the
+  "we can tear down + rebuild dev in 5 minutes" property. Future dev
+  resources need two places edited (the gcloud runbook AND the
+  Terraform code, if we want to keep the declarations warm for a
+  future flip).
+
+**Rejected because** the project is explicitly a DE portfolio piece.
+"We use IaC for all cloud resources" is a stronger signal than "we
+use IaC for prod only."
+
+### Alternative B — `bq mk` the three dev datasets now as a stopgap
+
+Create the dev datasets manually via `bq mk` to unblock M3 BQ-adapter
+integration work during the HashiCorp breach pause, then `terraform
+import` them along with Session 09's resources once the breach clears.
+
+- **Pros.** Agent isn't stalled on BQ-adapter work during the breach
+  pause.
+- **Cons.** Mixes two tools for one job during the interim. Adds a
+  resource-creation step that then gets re-ingested into Terraform —
+  more surface for drift. A reviewer reading the commit history sees
+  a `bq mk` blip that needs explaining. Portfolio-wise, weakens the
+  "one tool, one mental model" narrative.
+
+**Rejected because** the project has no deadline. Stalling M3 for the
+breach's duration is a small cost; the cleaner narrative pays off at
+portfolio-review time. Agent has non-BQ work during the pause
+(polish, doc coverage, session docs).
+
+### Alternative C — Destroy dev's Session 09 resources and let Terraform recreate them
+
+Simple to implement — `gcloud iam service-accounts delete`,
+`gcloud storage buckets delete`, etc., then `terraform apply`.
+
+- **Pros.** Terraform state starts clean; no `import` semantics to
+  learn.
+- **Cons.** Loses the kill-switch drill history on the Session 09 SA.
+  Loses the WIF pool, which GitHub Actions is currently configured to
+  trust via the already-set `GCP_DEV_WIF_PROVIDER` repo variable —
+  destroying and recreating the pool rotates its provider ID and
+  invalidates CI access until the repo variable is updated too.
+  Fragile at exactly the moment Terraform should feel safe.
+
+**Rejected because** `import` is the standard way IaC adopts existing
+resources in a real-world company, and demonstrating it cleanly is
+higher portfolio value than destroy-and-recreate.
+
+## Execution timing
+
+Decision is **approved for execution** when all three hold:
+
+1. HashiCorp issues a "safe to resume" statement or equivalent in
+   their advisory updates to HCSEC-2026-64.
+2. A `terraform init` in a trusted environment (author's Cloud Shell
+   or a fresh GitHub Actions runner) succeeds and produces a
+   `.terraform.lock.hcl`.
+3. The lock file is committed to the repo via a PR.
+
+**Until then:** no `terraform init`, no `terraform apply`, no provider
+upgrades. `terraform plan` in CI continues against the pinned
+versions already cached; it's a validation-only path and does not
+pull new binaries.
+
+**Agent work during the pause.** M3 BQ-adapter and downstream work
+stays blocked. Agent does non-BQ work: session docs, additional
+red-team plans, doc-coverage improvements, polish PRs. No `bq mk`
+stopgap per Alternative B.
+
+## Implementation plan (when execution is cleared)
+
+Each step is one PR; each PR is reviewable in isolation; each leaves
+the Terraform state in a consistent state.
+
+1. **Lock file.** `terraform init` → commit `.terraform.lock.hcl`.
+2. **Backend audit.** Confirm the state bucket exists, confirm the
+   backend is configured, confirm `terraform plan` can read current
+   state. (Backend bucket is `osp-terraform-state` per
+   `variables.tf`; may need to be created by hand if it doesn't
+   exist.)
+3. **Import PR 1 — dev SAs.** `terraform import google_service_account.osp_builder_dev ...` and the same for `osp_ci_dev` and `osp_killswitch_dev`. Confirm `terraform plan: no changes` after each.
+4. **Import PR 2 — dev bucket + kill-switch function.** Same pattern.
+5. **Import PR 3 — dev WIF pool + provider.**
+6. **Import PR 4 — dev IAM bindings.** The largest import batch;
+   split across subjects if needed.
+7. **Dev apply 1 — datasets.** `terraform apply` with resources
+   filtered to dataset creations. First actual `apply` to dev;
+   confirms the plan→apply loop works.
+8. **Dev apply 2 — remaining.** Anything else dev-aliased that's new.
+
+Each step's "done when": `terraform plan: no changes` on the dev side
+of the plan output.
+
+## Follow-ups to apply after approval
+
+- [ ] Update `docs/author_setup.md` §2 with a header note: "Session 09
+      executed these manually; ADR 0008 moves dev under Terraform via
+      import. This section is kept as historical reference."
+- [ ] Update `CLAUDE.md` current-phase paragraph: "dev cloud resources
+      now managed by Terraform" (not "created by author in Cloud
+      Shell").
+- [ ] Update `docs/access_matrix.md` §3 line on "the one bucket
+      Terraform doesn't manage" — still correct (the state bucket is
+      external), but add a sibling note that every other dev resource
+      IS Terraform-managed post-ADR-0008.
+- [ ] `FOUNDATION_BACKLOG.md` C10 line: note that `osp-builder-dev`
+      is now Terraform-managed as of ADR 0008 execution date.
+- [ ] `terraform/README.md` — document the "how to add a dev
+      resource" workflow (PR, plan, review, apply via CI).
+- [ ] After execution completes: amend this ADR to **Accepted** with
+      the dates of each import PR.
+
+## Consequences
+
+**Positive.**
+- One tool, one mental model for IaC. Matches the portfolio narrative.
+- Drift detection on dev. `terraform plan` shows anything a human
+  changed by hand.
+- Reproducibility: dev can be torn down and rebuilt from Terraform
+  alone.
+- `terraform import` is a legitimate DE skill demonstrated cleanly.
+- Prod cutover is less scary: by the time M7 runs `terraform apply`
+  against prod, the same module has been applied against dev many
+  times.
+
+**Negative.**
+- Dev changes have more ceremony (PR + review + apply) instead of a
+  one-line `gcloud` command. Appropriate for the portfolio framing;
+  minor drag for one-person operations.
+- The import PRs need careful plan review — `terraform import` binds
+  state but doesn't reconcile declaration drift, so a post-import
+  `terraform plan` MUST show "no changes" before the PR lands.
+
+**Neutral.**
+- The `author_setup.md` manual steps stay in the doc as historical
+  reference. No prose gets deleted; a header note redirects future
+  readers.
+
+## Review date
+
+After the first dev apply succeeds end-to-end. If import PRs reveal
+problems not anticipated here (e.g., a resource shape Terraform can't
+import cleanly), re-open this ADR.
+
+## Change log
+
+- 2026-12-09 — draft; status Proposed.
