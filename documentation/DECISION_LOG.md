@@ -1,6 +1,6 @@
 # Decision Log
 
-> **17 sessions**, most recent 2026-12-08. A session-indexed history of
+> **18 sessions**, most recent 2026-12-09. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -26,6 +26,7 @@
 | 15 | 2026-12-07 | [M5 C5 Close-Out and M6 Dashboard End-to-End](Session15_20261207_m5_c5_closeout_and_m6_dashboard.md) | Infrastructure & Cloud / Orchestration & Observability / Foundation & Governance |
 | 16 | 2026-12-08 | [M6 Finish, M7 Docs Scaffolding, s2 Pure Logic](Session16_20261208_m6_m7_finish_and_s2_pure_logic.md) | Orchestration & Observability / Foundation & Governance / Data Ingestion / Infrastructure & Cloud |
 | 17 | 2026-12-08 | [M3 Chain Assembly, Hour-Loop Retry, Final Red-Team Plan](Session17_20261208_m3_chain_hour_loop_red_team_plan.md) | Data Ingestion / Foundation & Governance |
+| 18 | 2026-12-09 | [M4 Red-Team Plan, HashiCorp CI Breach, ADR 0008 (Terraform for dev + prod)](Session18_20261209_m4_plan_adr0008_hashicorp_breach.md) | Infrastructure & Cloud / Foundation & Governance |
 
 ---
 
@@ -232,6 +233,20 @@ CLAUDE.md, ADRs, session docs.
   state is local and gitignored), but the explanatory comment makes
   it useful as documentation rather than mystery code.
 
+- **S18** `M4 adversarial plan drafted` — Can M4's round plan be
+  pre-written now, same shape as the M7 final-round plan?
+  Yes. `docs/m4_red_team_plan.md` (#121) lists ~18 attempts across
+  eight areas targeting dbt's internal correctness — staging rule
+  ordering (suppress -> OOR -> dedup), stg->fct passthrough,
+  each of the four marts under their R-nn / M-nn tests, R-07's
+  state-coverage logic, and build-window semantics (FM-17 late
+  hour). Order (newest-code-first), stop rule (3 clean in a row),
+  expected outcome (1-3 bugs; flag >4), NOT-in-scope list.
+  Cross-refs with the final-round plan at the one overlap point
+  (FM-17 late hour, hit from either side). Targets most of the 11
+  dbt-side baseline IDs. Pattern now standard: pre-write every
+  milestone's adversarial plan during build, not during the round.
+
 - **S17** `final red-team plan drafted` — The final red-team round
   (end of M7, pre-cutover) targets the whole pipeline. What's the
   attack plan?
@@ -418,6 +433,34 @@ state.
   "CI is the authoritative verifier" — one force-push amend per PR
   when local `=`-alignment eyeballing or description-length check
   missed something.
+
+- **S18** `Terraform on hold; dev/prod split decided` — Two things
+  surfaced mid-session force the direction: (1) author_setup Part
+  2 is already done (S09, missed earlier), so the real gate is
+  dev Terraform apply, which has never run — Terraform declares
+  dev resources but Session 09 created them manually via
+  `gcloud`/`bq` and the two have never been reconciled. (2) The
+  HashiCorp CI breach (HCSEC-2026-64, announced 2026-12-05) means
+  `terraform init` / `apply` shouldn't run at all until the
+  advisory clears. ADR 0008 (#122) resolves (1) — single
+  Terraform module owns both envs, Session 09's dev resources
+  adopted via `terraform import`, not destroyed and recreated.
+  Three alternatives rejected: "dev = manual" (weakens portfolio
+  IaC story), `bq mk` stopgap (mixes tools for one job during
+  the pause), destroy-and-recreate (loses WIF provider trust +
+  kill-switch drill history). Execution timing gated on three
+  conditions: HashiCorp "safe to resume" statement, trusted
+  `terraform init` produces `.terraform.lock.hcl` (also fixes
+  the pre-existing missing-lock-file gap), lock file committed.
+  Implementation plan is 8 PRs: lock file, backend audit, 4
+  import PRs by subject, 2 dev apply PRs for datasets +
+  remaining. Cascade PR (#123) applies the decision to five
+  follow-up locations: `author_setup.md` Part 2 header,
+  `CLAUDE.md` current-phase, `access_matrix.md` §3,
+  `FOUNDATION_BACKLOG.md` C10 status mark + sub-bullet,
+  `terraform/README.md` two new sections (add a dev resource +
+  adopt an existing dev resource). ADR status: Proposed;
+  amended to Accepted after the first successful dev apply.
 
 - **S15** `M5 closed` — What finishes the C5 Terraform decomposition,
   and does the B11 verifier trio earn its keep at solo-author scale?
