@@ -82,6 +82,15 @@ and a workflow using an unpinned action fails to start.
 
 ## Part 2 — Dev project (before milestone 2's BigQuery work)
 
+> **Status (2026-12-09):** executed 2026-12-01 in Session 09. The
+> procedures below are kept as historical reference for how the dev
+> project came up. **Going forward, dev resources are managed by
+> Terraform via `terraform import`** per
+> [ADR 0008](adr/0008-terraform-for-dev-and-prod-via-import.md) —
+> future dev changes go through PRs, not Cloud Shell. The import
+> itself is deferred until the HashiCorp CI breach advisory
+> (HCSEC-2026-64) clears.
+
 ### 2.1 Project, billing and quota (Console)
 1. Create project `oss-pulse-dev-<yyyy>`. Link your billing account.
 2. **Pub/Sub topic first:** enable the Pub/Sub API and create topic
