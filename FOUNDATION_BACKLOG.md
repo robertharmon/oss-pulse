@@ -264,7 +264,7 @@ phase, the cloud account mirrors what the operating docs promise.
   notification unlinks billing on the dev project, and re-linking restores
   it.
 
-- [ ] **C10. Dev build identity** *(author)* — the dev-only
+- [~] **C10. Dev build identity** *(author)* — the dev-only
   `osp-builder-dev` service account, created and granted per the access
   matrix §4.1 (ADR 0002 §2 as amended by [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md)).
   No bot accounts: the agent machine holds no GCP credential, and
@@ -273,6 +273,13 @@ phase, the cloud account mirrors what the operating docs promise.
   account exists with `bigquery.dataEditor` + `bigquery.jobUser` on the
   project and `storage.objectUser` on `osp-raw-events-dev`, and the
   author confirms the agent machine has no `gcloud` login.
+  - **Status (2026-12-09):** SA was created manually in Session 09
+    with the right grants; agent-machine `gcloud`-less confirmed. The
+    SA transitions to Terraform management via `terraform import` per
+    [ADR 0008](docs/adr/0008-terraform-for-dev-and-prod-via-import.md)
+    once the HashiCorp CI breach advisory clears. Item marked
+    in-progress until that import PR lands with `terraform plan: no
+    changes` on the SA.
 
 ## Phase D — Walking-skeleton smoke test
 

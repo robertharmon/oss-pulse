@@ -127,6 +127,13 @@ The dev project is billed but capped (DECISIONS §1).
     expiration.
 - **Dev Terraform state** is local and disposable, kept out of git by
   `.gitignore`. Dev holds nothing worth a state bucket.
+- **Dev resources are Terraform-managed** per
+  [ADR 0008](adr/0008-terraform-for-dev-and-prod-via-import.md): the
+  resources Session 09 created by hand (SAs, bucket, WIF pool, kill
+  switch, IAM bindings) are being adopted via `terraform import`, and
+  future dev changes go through PRs. The state bucket itself remains
+  the one exception — created by hand, Terraform binds IAM on it but
+  does not own it (`variables.tf.terraform_state_bucket_name`).
 
 ## 4. Bindings (the canonical table)
 

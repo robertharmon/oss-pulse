@@ -88,6 +88,12 @@ and merges every PR, and does the first prod bring-up (cutover) by hand.
   created the accounts in [`docs/author_setup.md`](docs/author_setup.md).
   Pipeline building doesn't wait for prod; it proceeds against the dev
   project.
+- **Dev cloud resources are Terraform-managed** per
+  [ADR 0008](docs/adr/0008-terraform-for-dev-and-prod-via-import.md).
+  Session 09's manually-created dev resources are adopted via
+  `terraform import`; future dev changes go through PRs. Execution is
+  deferred until the HashiCorp CI breach advisory (HCSEC-2026-64)
+  clears — no `terraform init` or `terraform apply` in the interim.
 - **Agent hard limits:**
   - Never create accounts or projects.
   - Never touch billing.
