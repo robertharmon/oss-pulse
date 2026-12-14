@@ -405,3 +405,36 @@ def test_exemption_function_exists_and_filters_adversarial() -> None:
     assert func("tests/adversarial/test_s1_x.py") is False
     assert func("tests/adversarial/subdir/test_x.py") is False
     assert func("ingest/src/foo.py") is False
+
+
+# ---------------------------------------------------------------------------
+# tests/integration/ exemption (ways_of_working.md §5)
+# ---------------------------------------------------------------------------
+
+
+def test_find_stubs_commit_ignores_integration_only_commit() -> None:
+    # A commit touching only tests/integration/ is a post-impl green test
+    # against real cloud (ADR 0004) — not a stubs-proving commit. The
+    # subsequent real-test commit should be picked instead.
+    commits: list[tuple[str, str, list[str]]] = [
+        ("sha1", "parent1", ["tests/integration/test_x.py"]),
+        ("sha2", "parent2", ["tests/ingest/test_real.py"]),
+    ]
+    assert find_stubs_commit(commits) == "parent2"
+
+
+def test_find_stubs_commit_all_integration_returns_none() -> None:
+    commits: list[tuple[str, str, list[str]]] = [
+        ("sha1", "parent1", ["tests/integration/test_x.py"]),
+    ]
+    assert find_stubs_commit(commits) is None
+
+
+def test_exemption_function_filters_integration() -> None:
+    import importlib
+
+    module = importlib.import_module("scripts.check_red_proof")
+    func = getattr(module, "_is_proof_relevant", None)
+    assert func is not None, "_is_proof_relevant should be exported"
+    assert func("tests/integration/test_x.py") is False
+    assert func("tests/integration/subdir/test_x.py") is False
