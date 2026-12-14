@@ -225,6 +225,7 @@ the Terraform state in a consistent state.
    -migrate-state` in Cloud Shell to wire it. See §Cutover migration
    for how state moves to a prod-owned bucket at cutover.
 3. **Import PR 1 — dev SAs.** `terraform import google_service_account.osp_builder_dev ...` and the same for `osp_ci_dev` and `osp_killswitch_dev`. Confirm `terraform plan: no changes` after each.
+   **Done 2026-12-14.** All three imported; Session 09 drift (display-name / description) reconciled in-place via `terraform apply -target=…`; final plan clean. First real `terraform apply` against dev. See `FOUNDATION_BACKLOG.md` C10 for details.
 4. **Import PR 2 — dev bucket + kill-switch function.** Same pattern.
 5. **Import PR 3 — dev WIF pool + provider.**
 6. **Import PR 4 — dev IAM bindings.** The largest import batch;

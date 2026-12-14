@@ -272,7 +272,7 @@ phase, the cloud account mirrors what the operating docs promise.
   notification unlinks billing on the dev project, and re-linking restores
   it.
 
-- [~] **C10. Dev build identity** *(author)* — the dev-only
+- [x] **C10. Dev build identity** *(author)* — the dev-only
   `osp-builder-dev` service account, created and granted per the access
   matrix §4.1 (ADR 0002 §2 as amended by [ADR 0004](docs/adr/0004-no-bot-identities-author-in-the-loop.md)).
   No bot accounts: the agent machine holds no GCP credential, and
@@ -281,13 +281,14 @@ phase, the cloud account mirrors what the operating docs promise.
   account exists with `bigquery.dataEditor` + `bigquery.jobUser` on the
   project and `storage.objectUser` on `osp-raw-events-dev`, and the
   author confirms the agent machine has no `gcloud` login.
-  - **Status (2026-12-09):** SA was created manually in Session 09
-    with the right grants; agent-machine `gcloud`-less confirmed. The
-    SA transitions to Terraform management via `terraform import` per
-    [ADR 0008](docs/adr/0008-terraform-for-dev-and-prod-via-import.md)
-    once the HashiCorp CI breach advisory clears. Item marked
-    in-progress until that import PR lands with `terraform plan: no
-    changes` on the SA.
+  - **Done 2026-12-14:** SA created manually in Session 09 with the
+    right grants; agent-machine `gcloud`-less confirmed. Imported into
+    Terraform state per [ADR 0008](docs/adr/0008-terraform-for-dev-and-prod-via-import.md)
+    §Implementation plan step 3 (Import PR 1 — dev SAs) alongside
+    `osp-ci-dev` and `osp-killswitch-dev`. One `terraform apply
+    -target=…` reconciled display-name / description drift from Session
+    09 (in-place updates, no destroy / recreate — WIF trust and killswitch
+    history preserved). Final `terraform plan` clean on all three.
 
 ## Phase D — Walking-skeleton smoke test
 
@@ -353,3 +354,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-12-07 | C5 progressed 7 of 8 subjects (Session 14): datasets (#91), service accounts (#92), secret shells (#93), IAM + WIF (#96), Cloud Run jobs + Scheduler (#97), Artifact Registry (#98). Remaining: 6b kill-switch Terraform migration and 8 Cloud Logging alert policy + Discord router. |
 | 2026-12-07 | B11 M5-deferred verifier trio (access matrix ↔ Terraform, retention / soft-delete / cleanup-policy, dev-dataset-expiration) deferred past v1. Process controls (matrix preamble, CODEOWNERS, author-reviews-every-PR) cover drift catching at solo-author scale. Full reasoning in `docs/roadmap.md` M5 B11 bullet. |
 | 2026-12-14 | C3 (Terraform remote state bucket) closed. Bucket created by hand in the dev project per ADR 0008 §Cutover migration (Option A); `terraform/backend.tf` wires the gcs backend; `terraform init` confirmed the backend. First concrete step of ADR 0008 §Implementation plan done. Next: dev SA import PR. |
+| 2026-12-14 | C10 (dev build identity) closed. ADR 0008 §Implementation plan step 3 (Import PR 1 — dev SAs) done: three dev SAs (`osp-builder-dev`, `osp-ci-dev`, `osp-killswitch-dev`) imported into Terraform state. One `terraform apply -target=…` reconciled Session 09 display-name / description drift in-place; final `terraform plan` clean. First real `terraform apply` against dev — the dev-first proof-of-flow goal from ADR 0008 Alternatives §A reached for the first time. Next: Step 4 (dev bucket + kill-switch function import). |
