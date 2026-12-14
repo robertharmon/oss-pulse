@@ -15,6 +15,11 @@ dependencies = [
     # the same job. The suite runs over a pandas DataFrame built from
     # the parsed events; pandas comes in transitively.
     "great-expectations>=1.0,<2.0",
+    # BigQuery client for s2's load step and the ``raw_ingest_audit``
+    # writer. Caller owns the ``bigquery.Client`` lifetime via ``with``
+    # (DECISIONS §7); the adapter in ``bq_adapter.py`` does not construct
+    # or close it.
+    "google-cloud-bigquery>=3.25,<4.0",
 ]
 
 [build-system]
