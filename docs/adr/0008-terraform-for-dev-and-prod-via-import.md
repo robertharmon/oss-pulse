@@ -296,6 +296,15 @@ the Terraform state in a consistent state.
 7. **Dev apply 1 — datasets.** `terraform apply` with resources
    filtered to dataset creations. First actual `apply` to dev;
    confirms the plan→apply loop works.
+   **Done 2026-12-14.** `osp_analytics_dev` imported (dbt's
+   hello-world had auto-created it in Session 10, with no labels and
+   no table expiration); `osp_raw_dev` and `osp_staging_dev` created
+   fresh. One `terraform apply -target=…` reconciled analytics_dev's
+   drift (7-day expiration, `app` / `component` / `env` / `managed_by`
+   labels) and created the other two. All three verified via `bq ls`.
+   First dev resources Terraform has *created* (not just adopted).
+   Unblocks M3 s2, M3 `raw_ingest_audit` BQ wrapper, M4
+   language-lookup sub-item (b), and D2.
 8. **Dev apply 2 — remaining.** Anything else dev-aliased that's new.
 
 Each step's "done when": `terraform plan: no changes` on the dev side
