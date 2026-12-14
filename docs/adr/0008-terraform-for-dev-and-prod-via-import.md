@@ -255,6 +255,14 @@ the Terraform state in a consistent state.
     prod setup gets the labels + cleanup policy declaratively.
     Not in the 2026-12-09 original import table; added 2026-12-14
     after the bucket import surfaced it.
+    **Done 2026-12-14.** Repo imported; description, labels
+    (`app` / `component` / `env` / `managed_by`) and the two cleanup
+    policies (KEEP 2 newest, DELETE older) reconciled via
+    `terraform apply -target=…`. Final plan clean. The
+    `cloud-run-source-deploy` dev repo isn't yet auto-provisioned
+    (nothing has deployed to it); it'll exist after the first
+    `gcloud run jobs deploy --source` against dev at M3's s2 stage,
+    at which point a follow-up import (Step 4b, TBD) lands it.
 5. **Import PR 3 — dev WIF pool + provider.**
 6. **Import PR 4 — dev IAM bindings.** The largest import batch;
    split across subjects if needed.
