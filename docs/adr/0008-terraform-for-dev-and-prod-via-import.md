@@ -1,7 +1,8 @@
 # ADR 0008 — Terraform owns both dev and prod; dev resources adopted via `terraform import`
 
-> **Status:** Proposed (execution gated on committing a `.terraform.lock.hcl`
-> — see §Execution timing, amended 2026-12-14)
+> **Status:** Accepted — dev-side §Implementation plan complete
+> 2026-12-14 (eight steps, see Change log). Prod-side applies at
+> cutover per §Cutover migration.
 > **Date:** 2026-12-09
 > **Authors:** Robert Harmon
 > **Amends:** `docs/author_setup.md` §2.2 (dev resources will transition
@@ -306,6 +307,15 @@ the Terraform state in a consistent state.
    Unblocks M3 s2, M3 `raw_ingest_audit` BQ wrapper, M4
    language-lookup sub-item (b), and D2.
 8. **Dev apply 2 — remaining.** Anything else dev-aliased that's new.
+   **Done 2026-12-14.** Two dev-aliased resources remained:
+   `google_pubsub_topic.budget_dev` (imported; labels reconciled) and
+   `google_cloud_run_service_iam_member.killswitch_dev_self_invoker`
+   (imported, zero drift). The `source-deploy` dev Artifact Registry
+   repo still deferred to Step 4b — it auto-provisions on the first
+   `gcloud run jobs deploy --source` against dev (first M3 s2
+   deploy). Final `terraform plan` on dev: 0 changes, 0 destroys.
+   All eight ADR 0008 §Implementation plan steps complete; dev-side
+   is fully Terraform-managed.
 
 Each step's "done when": `terraform plan: no changes` on the dev side
 of the plan output.
