@@ -277,6 +277,22 @@ the Terraform state in a consistent state.
    for dev). Final plan clean.
 6. **Import PR 4 — dev IAM bindings.** The largest import batch;
    split across subjects if needed.
+   **Done 2026-12-14.** All 11 dev IAM bindings imported in one pass:
+   - `google_project_iam_member.author_owner_dev`
+   - `google_project_iam_member.builder_dev_bigquery_data_editor`
+   - `google_project_iam_member.builder_dev_bigquery_job_user`
+   - `google_storage_bucket_iam_member.builder_dev_raw_bucket`
+   - `google_project_iam_member.ci_dev_bigquery_data_editor`
+   - `google_project_iam_member.ci_dev_bigquery_job_user`
+   - `google_service_account_iam_member.ci_dev_wif`
+   - `google_project_iam_member.killswitch_dev_billing_manager`
+   - `google_project_iam_member.killswitch_dev_browser`
+   - `google_project_iam_member.killswitch_dev_serviceusage`
+   - `google_billing_account_iam_member.killswitch_dev_billing_viewer`
+
+   No drift — Session 09's bindings matched Terraform's declarations
+   exactly, so no `-target` apply needed. Final plan clean on all
+   eleven.
 7. **Dev apply 1 — datasets.** `terraform apply` with resources
    filtered to dataset creations. First actual `apply` to dev;
    confirms the plan→apply loop works.
