@@ -20,7 +20,26 @@ data "google_project" "dev" {
   project_id = var.dev_project_id
 }
 
+# Prod lookup is gated behind the sentinel `oss-pulse-prod-tbd`. Before
+# cutover the prod project doesn't exist, so the data source would fail
+# on every plan/import (ADR 0008 §Cutover migration). The sentinel lets
+# dev-only work proceed with the same module; at cutover the author
+# sets `prod_project_id` to the real value and the data source wakes
+# up. Every downstream reference to the prod project number goes
+# through `local.prod_project_number` (below), not the data source
+# directly, so references don't need their own conditional.
 data "google_project" "prod" {
   provider   = google.prod
   project_id = var.prod_project_id
+  count      = var.prod_project_id == "oss-pulse-prod-tbd" ? 0 : 1
+}
+
+locals {
+  # The prod project number is a placeholder string until the real prod
+  # project exists. Downstream references resolve to this; no prod-
+  # aliased resource should be `terraform apply`'d while the placeholder
+  # is in play (which is enforced by the dev-only build-out posture, not
+  # by Terraform). Once cutover sets `prod_project_id`, this flips to
+  # the real number on the next plan.
+  prod_project_number = length(data.google_project.prod) > 0 ? data.google_project.prod[0].number : "PROD-PROJECT-TBD"
 }
