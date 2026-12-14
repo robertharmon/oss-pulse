@@ -71,6 +71,6 @@ variable "wif_pool_id" {
 
 variable "wif_provider_id" {
   type        = string
-  description = "Workload Identity Pool Provider ID (per pool). Distinct from the pool ID so the OIDC provider can be re-created without destroying the pool."
-  default     = "github"
+  description = "Workload Identity Pool Provider ID (per pool). Distinct from the pool ID so the OIDC provider can be re-created without destroying the pool. Default matches Session 09's dev provider, which was created before this Terraform landed (ADR 0008 §Implementation plan step 5, import)."
+  default     = "github-oidc"
 }
