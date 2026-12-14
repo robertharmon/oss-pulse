@@ -1363,6 +1363,7 @@ name = "osp-ingest"
 version = "0.0.0"
 source = { editable = "ingest" }
 dependencies = [
+    { name = "google-cloud-bigquery" },
     { name = "google-cloud-storage" },
     { name = "great-expectations" },
     { name = "pyarrow" },
@@ -1370,6 +1371,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "google-cloud-bigquery", specifier = ">=3.25,<4.0" },
     { name = "google-cloud-storage", specifier = ">=2.18,<4.0" },
     { name = "great-expectations", specifier = ">=1.0,<2.0" },
     { name = "pyarrow", specifier = ">=18.0,<19.0" },
