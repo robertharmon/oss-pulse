@@ -228,15 +228,17 @@ phase, the cloud account mirrors what the operating docs promise.
   per project per DECISIONS.md §1. Done when: a deliberate 11 GB `SELECT`
   is rejected.
 
-- [~] **C3. Terraform remote state bucket** — GCS bucket for Terraform
+- [x] **C3. Terraform remote state bucket** — GCS bucket for Terraform
   state, versioned, lifecycle-protected. The one bucket Terraform doesn't
   manage. Done when: `terraform init` points at it.
-  - **Status (2026-12-14):** bucket created by hand in the dev project
-    per ADR 0008 §Cutover migration (Option A — host in dev during
-    build-out, migrate to prod at cutover); `terraform/backend.tf`
-    wires the `backend "gcs"` block. Item flips to `[x]` once the
-    author runs `terraform init -migrate-state` in Cloud Shell and
-    the first state file appears in the bucket.
+  - **Done 2026-12-14:** bucket created by hand in the dev project per
+    ADR 0008 §Cutover migration (Option A — host in dev during
+    build-out, migrate to prod at cutover). Settings: us-central1,
+    UBLA on (locks 2027-03-14), PAP enforced, versioning on, lifecycle
+    deletes noncurrent versions past the 10 newest. `terraform/backend.tf`
+    wires `backend "gcs"`; `terraform init` in Cloud Shell confirmed
+    "Successfully configured the backend 'gcs'!". Migration to a
+    prod-owned bucket happens at cutover.
 
 - [x] **C4. Terraform repo structure** — `terraform/` with `main.tf`,
   `variables.tf`, `outputs.tf`, `providers.tf`, `versions.tf`. Done when:
@@ -350,3 +352,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-12-07 | ADR 0007 cascade: Slack → Discord in C5 (secret shell name) and C7/C8 wording. Record secret now `osp_discord_webhook_url`; CI alert destination stays a webhook, just a different host. |
 | 2026-12-07 | C5 progressed 7 of 8 subjects (Session 14): datasets (#91), service accounts (#92), secret shells (#93), IAM + WIF (#96), Cloud Run jobs + Scheduler (#97), Artifact Registry (#98). Remaining: 6b kill-switch Terraform migration and 8 Cloud Logging alert policy + Discord router. |
 | 2026-12-07 | B11 M5-deferred verifier trio (access matrix ↔ Terraform, retention / soft-delete / cleanup-policy, dev-dataset-expiration) deferred past v1. Process controls (matrix preamble, CODEOWNERS, author-reviews-every-PR) cover drift catching at solo-author scale. Full reasoning in `docs/roadmap.md` M5 B11 bullet. |
+| 2026-12-14 | C3 (Terraform remote state bucket) closed. Bucket created by hand in the dev project per ADR 0008 §Cutover migration (Option A); `terraform/backend.tf` wires the gcs backend; `terraform init` confirmed the backend. First concrete step of ADR 0008 §Implementation plan done. Next: dev SA import PR. |
