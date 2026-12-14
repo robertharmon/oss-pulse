@@ -65,8 +65,8 @@ variable "terraform_state_bucket_name" {
 
 variable "wif_pool_id" {
   type        = string
-  description = "Workload Identity Pool ID (per project). Access matrix § 2 names this as `<pool>` in the principal-set paths; one value for both dev and prod pools."
-  default     = "oss-pulse-gh"
+  description = "Workload Identity Pool ID (per project). Access matrix § 2 names this as `<pool>` in the principal-set paths; one value for both dev and prod pools. Default matches Session 09's dev pool, which was created before this Terraform landed (ADR 0008 §Implementation plan step 5, import)."
+  default     = "github"
 }
 
 variable "wif_provider_id" {
