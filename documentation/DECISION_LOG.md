@@ -1,6 +1,6 @@
 # Decision Log
 
-> **19 sessions**, most recent 2026-12-14. A session-indexed history of
+> **20 sessions**, most recent 2026-12-14. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -28,6 +28,7 @@
 | 17 | 2026-12-08 | [M3 Chain Assembly, Hour-Loop Retry, Final Red-Team Plan](Session17_20261208_m3_chain_hour_loop_red_team_plan.md) | Data Ingestion / Foundation & Governance |
 | 18 | 2026-12-09 | [M4 Red-Team Plan, HashiCorp CI Breach, ADR 0008 (Terraform for dev + prod)](Session18_20261209_m4_plan_adr0008_hashicorp_breach.md) | Infrastructure & Cloud / Foundation & Governance |
 | 19 | 2026-12-14 | [ADR 0008 Dev-Side Full Execution](Session19_20261214_adr0008_full_execution.md) | Infrastructure & Cloud / Foundation & Governance |
+| 20 | 2026-12-14 | [s2 BQ Adapter Cohort: Adapter, Tables, Payload Fix, Integration Test](Session20_20261214_s2_bq_adapter_cohort.md) | Data Ingestion / Infrastructure & Cloud / Foundation & Governance |
 
 ---
 
@@ -435,7 +436,7 @@ state.
   when local `=`-alignment eyeballing or description-length check
   missed something.
 
-- **S19** `current — ADR 0008 Accepted, dev fully Terraform-managed` — Can
+- **S19** `ADR 0008 Accepted, dev fully Terraform-managed` — Can
   ADR 0008 execute end-to-end on the dev side in one session, and does
   HCSEC-2026-64 still block execution?
   HashiCorp's Dec 11 bulletin narrowed the incident to HCP Terraform
@@ -619,6 +620,46 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   dev BQ — each is <40 lines and better written alongside the
   integration test.
 
+- **S20** `current — M3 s2 end-to-end green against dev BQ` — Does
+  the BigQueryAdapter actually work, and what breaks when a Parquet
+  load first hits a real table?
+  Four PRs merged: **#140** `BigQueryAdapter` concrete impl behind
+  the S16 `BQClient` Protocol — stub→red→green loop (12 unit tests
+  using hand-rolled `@dataclass` fakes of `bigquery.Client` /
+  `Table` / `LoadJob`, no `unittest.mock`); one mypy-strict iteration
+  on `expiration_ms` return type. **#141** first `google_bigquery_table`
+  resources in Terraform — `raw_gharchive_events` (hourly partition,
+  3-day expiration, clustered on `repo_id`) and `raw_ingest_audit`
+  (unpartitioned, kept in prod / dataset-default-expired in dev),
+  both envs, inline schemas in `jsonencode([])` blocks per table.
+  Backfill twin deliberately not Terraform-managed (ADR 0003 §3 —
+  ingest creates on first `trigger=backfill`). **#142** bug caught
+  by #143's first real integration run: s1's `RAW_SCHEMA` emits
+  `payload` as `pa.string()` but Terraform declared BQ type `JSON`;
+  BigQuery refuses STRING-Parquet→JSON on load. Options framed to
+  author per §5 — (a) STRING in BQ + `JSON_VALUE` extraction
+  wording, (b) emit Parquet JSON logical-type from pyarrow
+  (nontrivial), (c) staging swap — author picked (a). Terraform +
+  data_contract + architecture + cost_model cascaded; dev table
+  destroy-and-recreated (zero rows at risk). **#143** one integration
+  test under new `tests/integration/` — uploads a 3-row synthetic
+  Zstandard Parquet, loads via `BigQueryAdapter`, queries back,
+  cleans up in nested `finally`. Red-proof check failed on the PR
+  because integration tests have no stubs commit to anchor against;
+  resolved by extending the `tests/adversarial/` exemption pattern
+  to `tests/integration/` (`_EXEMPT_PREFIXES` tuple, `_is_proof_relevant`
+  checks both; `ways_of_working.md` §3.1 note; 3 new tests in
+  `tests/scripts/test_check_red_proof.py`). Auto-mode flagged the
+  exemption extension as potentially undermining oversight — author
+  explicit approval per §5 before dispatch. `__init__.py` added to
+  `tests/integration/` so mypy namespaces vs the sibling
+  `tests/ingest/test_bq_adapter.py`. **Pattern cemented:** the
+  Protocol-first seam from S16 means the real adapter is a 40-line
+  wrapper + an integration test that dev BQ itself validates in
+  seconds; the integration test is the first layer where real-world
+  type / schema mismatches surface, and surfacing them cheaply here
+  saves a cutover-day scramble.
+
 - **S16** `s2 pure logic` — Can s2's load-job orchestration be built
   without dev BigQuery, same recipe as s1 + audit?
   Yes. One stub→red→green PR (#115) landed s2's pure logic behind a
@@ -773,7 +814,11 @@ retry). **M4** has ADR 0006 (**S13**) and language-lookup sub-item (a)
 (**S15**–**S16**). **S19 cleared the dev-BigQuery chokepoint**: ADR 0008
 executed end-to-end dev-side; `osp_raw_dev`, `osp_staging_dev`,
 `osp_analytics_dev` live and Terraform-managed. ADR 0008 flipped to
-**Accepted**.
+**Accepted**. **S20 proved M3 s2 end-to-end against dev BQ**:
+`BigQueryAdapter` landed with 12 unit tests + 1 integration test
+green; `raw_gharchive_events` + `raw_ingest_audit` tables live in
+dev; `payload` column type finalized as STRING (contract + Terraform
+updated, pyarrow has no JSON dtype).
 - `main` still at `baseline-pre-agentic`.
 - `build/agentic` is the active branch. Dev project
   `oss-pulse-dev-2026` now fully Terraform-managed (every S09
@@ -783,14 +828,13 @@ executed end-to-end dev-side; `osp_raw_dev`, `osp_staging_dev`,
   (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
   bucket at cutover.
 
-**What's open (post-S19):**
-- **M3 s2 I/O wire-up** — load-job orchestration + reconciliation,
-  built on the S16 pure-logic layer. Dev BigQuery now available.
+**What's open (post-S20):**
 - **`raw_ingest_audit` BQ writer** — the load-job + `tabledata.list`
-  wrapper around S12's pure logic. Dev BigQuery now available.
+  wrapper around S12's pure logic. Same `BigQueryAdapter` +
+  integration-test shape as S20.
 - **M4 language-lookup sub-item (b)** — BQ swap integration (load jobs
-  to staging, `CREATE OR REPLACE` swap). Dev BigQuery now available.
-- **D2** — hello-world dbt model's real CI run. Dev BigQuery now available.
+  to staging, `CREATE OR REPLACE` swap). Dev BigQuery available.
+- **D2** — hello-world dbt model's real CI run. Dev BigQuery available.
 - **M4 marts, reconciliation, red-team round** — ADR 0006 path for
   language-lookup; four marts; balancing-count tests; the S18 plan.
 - **Hour-loop retry at the Cloud Run entry point** (S17 landed pure
@@ -807,9 +851,10 @@ executed end-to-end dev-side; `osp_raw_dev`, `osp_staging_dev`,
 - **Author actions carried from S10:** `OPEN_LOOPS.md` CI status checks
   → `protect-main`.
 
-**What's next:** any of the dev-BQ cohort (M3 s2, audit writer, M4-b,
-D2). M3 s2 is the highest-leverage — finishing M3 unlocks the M3→M4
-flow and gets ingest running end-to-end against dev.
+**What's next:** `raw_ingest_audit` BQ writer is the natural
+follow-on — S20's adapter pattern directly applies, the table
+exists, and it closes out the M3 audit chain. After that, M4-b or
+D2 are equally good next pickups.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
