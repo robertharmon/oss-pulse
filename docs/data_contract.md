@@ -261,7 +261,7 @@ backfill, debugging, and schema-drift detection.
   | `org_id` | INT64 | Yes | GH Archive `org.id` when present. ~43% of events have an `org` (events on org-owned repos). |
   | `org_login` | STRING | Yes | GH Archive `org.login` when present. |
   | `is_public` | BOOL | No | GH Archive `public`. 100% of sampled events are `true`; retained because the field is always sent and could meaningfully be `false` in theory. |
-  | `payload` | JSON | Yes | Entire GH Archive `payload` object, preserved verbatim. |
+  | `payload` | STRING | Yes | Entire GH Archive `payload` object, preserved verbatim as a JSON-encoded string. Physical type is STRING (not the BigQuery `JSON` type) because pyarrow has no JSON dtype; the ingest Parquet writer emits `pa.string()` and a STRING→JSON load fails (BQ enforces exact type match). `JSON_VALUE(payload, '$.key')` and other JSON functions accept STRING arguments, so staging's extraction is unchanged. |
   | `created_at` | TIMESTAMP | No | GH Archive `created_at`. Event time. |
   | `event_hour` | TIMESTAMP | No | `TIMESTAMP_TRUNC(created_at, HOUR)`. Partition key. |
   | `ingest_run_id` | STRING | No | UUID of the ingest invocation that landed the row. Enables backfill audit. |
@@ -306,10 +306,11 @@ backfill, debugging, and schema-drift detection.
     2. **out of range:** `created_at` outside the window below (FM-11);
     3. **duplicate:** a second or later row with an `event_id` already
        kept for that day (FM-10).
-  - `payload` stays as JSON.
-  - `payload_action` (STRING, nullable) is extracted from
-    `payload.action` here, once. `fct_events` reads it instead of the JSON,
-    which may bill the whole `payload` column on every read.
+  - `payload` stays as a JSON-encoded STRING (see §4.1).
+  - `payload_action` (STRING, nullable) is extracted from `payload` here,
+    once, as `JSON_VALUE(payload, '$.action')`. `fct_events` reads
+    `payload_action` instead of the raw string, which would otherwise
+    bill the whole `payload` column on every read.
 - **Tests:** `not_null` on `event_id`, `event_type`, `repo_id`,
   `actor_id`, `created_at`; `unique` on `event_id`; `accepted_values`
   on `event_type` (severity `warn`, tag `alert`; FM-07).
@@ -777,3 +778,4 @@ Known gaps this doc doesn't yet answer. Each is tracked for later.
 | 2026-11-18 | §3.2: scheduler-margin note no longer cites architecture §4.2 (the minute is the ingest ADR's to pick). |
 | 2026-11-18 | Applied ADR 0003: build window capped at 4 eligible catch-up days (§1); `raw_gharchive_events_backfill` (§4.1); `stg_events` becomes a view (§4.2); FM-13 generalized to any load that would expire on arrival; FM-07/FM-19 say job; R-07's given-up counts any trigger; §8 scheduler offset and backfill window resolved. |
 | 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §5.7 rewritten around the `repo_primary_language` cache table (dedicated writer, dbt reads as source, per-repo NULL fallback replaces project-wide "option B"). FM-16 (§4.6) replaces its *pending* line with the concrete routing rule: per-repo errors never fail the run; only token-missing or job crash alerts. §8 adds a resolved-item entry for the ADR. |
+| 2026-12-14 | §4.1 `payload` column type JSON → STRING. Discovered during the s2 integration test: s1's `RAW_SCHEMA` emits `pa.string()` (pyarrow has no JSON dtype), and BigQuery's Parquet loader refuses STRING-into-JSON. `JSON_VALUE(payload, '$.key')` accepts STRING, so staging's `payload_action` extraction (§4.2) is a prose change only, not a logic change. |
