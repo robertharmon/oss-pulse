@@ -41,13 +41,19 @@ class BigQueryAdapter:
         ``None`` if the table has no partition expiration (the backfill
         twin per data_contract.md §4.1).
 
-        Implementation notes (for the green commit):
-        - ``self._client.get_table(table_fqn)`` is a free metadata read.
-        - The partition expiration lives on ``table.time_partitioning``
-          as ``expiration_ms``; both the field and the enclosing object
-          can be ``None``.
+        ``self._client.get_table`` is a free metadata read. The partition
+        expiration lives on ``table.time_partitioning.expiration_ms``;
+        both the field and the enclosing ``time_partitioning`` object
+        can be ``None``.
         """
-        raise NotImplementedError
+        table = self._client.get_table(table_fqn)
+        time_partitioning = table.time_partitioning
+        if time_partitioning is None:
+            return None
+        expiration_ms = time_partitioning.expiration_ms
+        if expiration_ms is None:
+            return None
+        return int(expiration_ms)
 
     def load_parquet_from_gcs(
         self,
@@ -60,18 +66,27 @@ class BigQueryAdapter:
         """Issue a BigQuery load job with ``WRITE_TRUNCATE`` on the
         given hour-aligned partition.
 
-        Implementation notes (for the green commit):
-        - Destination is ``f"{table_fqn}{partition_date}"`` — the
-          ``$YYYYMMDDHH`` decorator scopes the write to one partition.
-        - ``LoadJobConfig(source_format=PARQUET,
-          write_disposition=WRITE_TRUNCATE, labels=labels)``.
-        - Block on ``job.result()`` so a load failure raises inside the
-          adapter (DECISIONS §6, fail-fast). The caller's s2 logic then
-          converts the exception into an ``S2Result(outcome='failed')``.
-        - Return ``LoadJobOutcome(bq_load_job_id=job.job_id,
-          rows_loaded=job.output_rows)``.
+        Destination is ``f"{table_fqn}{partition_date}"`` — the
+        ``$YYYYMMDDHH`` decorator scopes the write to one partition.
+        ``job.result()`` blocks so a load failure raises inside the
+        adapter (DECISIONS §6, fail-fast); s2's caller converts the
+        exception into an ``S2Result(outcome='failed')``.
         """
-        raise NotImplementedError
+        job_config = bigquery.LoadJobConfig(
+            source_format=bigquery.SourceFormat.PARQUET,
+            write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+            labels=labels,
+        )
+        job = self._client.load_table_from_uri(
+            gcs_uri,
+            f"{table_fqn}{partition_date}",
+            job_config=job_config,
+        )
+        job.result()
+        return LoadJobOutcome(
+            bq_load_job_id=job.job_id,
+            rows_loaded=job.output_rows,
+        )
 
 
 __all__ = ["BigQueryAdapter"]
