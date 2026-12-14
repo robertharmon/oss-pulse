@@ -60,6 +60,8 @@ def changed_test_functions(base_source: str | None, head_source: str) -> set[str
 
 
 _ADVERSARIAL_PREFIX = "tests/adversarial/"
+_INTEGRATION_PREFIX = "tests/integration/"
+_EXEMPT_PREFIXES = (_ADVERSARIAL_PREFIX, _INTEGRATION_PREFIX)
 
 
 def _is_python_test(path: str) -> bool:
@@ -73,8 +75,14 @@ def _is_proof_relevant(path: str) -> bool:
     (ways_of_working.md §4 red-team round) land as post-hoc regression
     tests, not stub→red→green TDD tests; they have no stubs commit to
     prove red against, so they're exempt from this check.
+
+    Integration tests under ``tests/integration/`` exercise real cloud
+    infrastructure, land after the adapter they test is already
+    implemented, and skip in CI without the gating env var. Same shape
+    as adversarial from this check's perspective: no stubs commit to
+    prove red against, so exempt (ways_of_working.md §3.1).
     """
-    return _is_python_test(path) and not path.startswith(_ADVERSARIAL_PREFIX)
+    return _is_python_test(path) and not path.startswith(_EXEMPT_PREFIXES)
 
 
 def find_stubs_commit(

@@ -92,6 +92,13 @@ PR.)
 `dbt/models/**/_unit_tests.yml` (dbt unit tests live in their own files,
 never mixed into a model's `schema.yml`), and `terraform/tests/**`.
 
+**Exempt from the red-proof check:** `tests/adversarial/**` (end-of-milestone
+red-team tests, §4) and `tests/integration/**` (post-impl tests against
+real cloud infra; skip in CI without a gating env var and run manually
+in Cloud Shell under ADR 0004). Both land after the code they exercise,
+so there's no stubs commit for red-proof to anchor on. All other
+test-paths rules (commit-paths, failure-mode coverage) still apply.
+
 1. **Spec exists.** The contract entry, ADR or roadmap item says what to
    build, and the author has approved it. Expected outputs for
    hand-computed tests are approved at milestone start.
