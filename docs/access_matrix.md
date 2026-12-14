@@ -134,6 +134,11 @@ The dev project is billed but capped (DECISIONS §1).
   future dev changes go through PRs. The state bucket itself remains
   the one exception — created by hand, Terraform binds IAM on it but
   does not own it (`variables.tf.terraform_state_bucket_name`).
+- **State bucket lives in the dev project during the build-out**
+  (ADR 0008 §Cutover migration, 2026-12-14). It moves to a prod-owned
+  bucket at cutover. The prod-SA bindings in §4.2 below land with
+  that migration; during the build-out the bucket is reached by the
+  author's Owner login and (once wired) by `osp-ci-dev` via WIF.
 
 ## 4. Bindings (the canonical table)
 
