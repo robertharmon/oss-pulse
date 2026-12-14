@@ -315,21 +315,21 @@ resource "google_service_account_iam_member" "tf_plan_prod_wif" {
   provider           = google.prod
   service_account_id = google_service_account.osp_tf_plan_prod.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/projects/${data.google_project.prod.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.prod.workload_identity_pool_id}/attribute.gh_env/prod-plan"
+  member             = "principalSet://iam.googleapis.com/projects/${local.prod_project_number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.prod.workload_identity_pool_id}/attribute.gh_env/prod-plan"
 }
 
 resource "google_service_account_iam_member" "tf_apply_prod_wif" {
   provider           = google.prod
   service_account_id = google_service_account.osp_tf_apply_prod.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/projects/${data.google_project.prod.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.prod.workload_identity_pool_id}/attribute.gh_env/prod-apply"
+  member             = "principalSet://iam.googleapis.com/projects/${local.prod_project_number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.prod.workload_identity_pool_id}/attribute.gh_env/prod-apply"
 }
 
 resource "google_service_account_iam_member" "deploy_prod_wif" {
   provider           = google.prod
   service_account_id = google_service_account.osp_deploy_prod.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/projects/${data.google_project.prod.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.prod.workload_identity_pool_id}/attribute.gh_env/prod-deploy"
+  member             = "principalSet://iam.googleapis.com/projects/${local.prod_project_number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.prod.workload_identity_pool_id}/attribute.gh_env/prod-deploy"
 }
 
 # --- osp-killswitch-prod ---
@@ -373,7 +373,7 @@ resource "google_pubsub_topic_iam_member" "monitoring_publishes_alerts" {
   provider = google.prod
   topic    = google_pubsub_topic.alerts.name
   role     = "roles/pubsub.publisher"
-  member   = "serviceAccount:service-${data.google_project.prod.number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+  member   = "serviceAccount:service-${local.prod_project_number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
 }
 
 # osp-alert-router-prod reads the Discord webhook URL via --set-secrets

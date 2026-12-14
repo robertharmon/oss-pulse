@@ -12,6 +12,6 @@ output "dev_project_number" {
 }
 
 output "prod_project_number" {
-  description = "Numeric project number for prod; used in access-matrix WIF principal-set paths."
-  value       = data.google_project.prod.number
+  description = "Numeric project number for prod; used in access-matrix WIF principal-set paths. Returns the `PROD-PROJECT-TBD` sentinel until `prod_project_id` is set to the real project at cutover — see `main.tf` `locals.prod_project_number`."
+  value       = local.prod_project_number
 }
