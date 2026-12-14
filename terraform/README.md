@@ -26,4 +26,12 @@ For the one-time adoption of Session 09's manually-created resources (ADR 0008 e
 4. Commit the state-changing step (the import itself, via the Terraform state backend); the `.tf` files don't change.
 5. Next CI plan confirms "no changes" cleanly.
 
-**Status (2026-12-09):** execution deferred until the HashiCorp CI breach advisory HCSEC-2026-64 clears. See ADR 0008 §Execution timing.
+**Status (2026-12-14):** execution gate cleared — `.terraform.lock.hcl` committed, pinning `hashicorp/google 6.50.0` with checksums for `linux_amd64`, `darwin_amd64`, `darwin_arm64` and `windows_amd64`. Produced via `terraform init` + `terraform providers lock` in the author's Cloud Shell. HCSEC-2026-64 scope narrowed to HCP Terraform per HashiCorp's Dec 11 update (ADR 0008 Change log). Next: the backend audit and the dev-resource import PRs (ADR 0008 §Implementation plan).
+
+## Provider upgrades
+
+`versions.tf` pins `hashicorp/google` as `~> 6.0` (accept patch/minor, not a new major). `.terraform.lock.hcl` pins the specific version + checksums. To upgrade:
+
+1. Run `terraform init -upgrade` in a trusted environment.
+2. Run `terraform providers lock -platform=linux_amd64 -platform=darwin_amd64 -platform=darwin_arm64 -platform=windows_amd64` to refresh checksums for every supported platform.
+3. Open a PR with the updated `.terraform.lock.hcl`. Dependabot handles routine bumps; a major bump needs its own ADR.
