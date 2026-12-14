@@ -1,15 +1,17 @@
-"""Concrete ``BQClient`` adapter backed by ``google.cloud.bigquery``.
+"""Concrete adapter backed by ``google.cloud.bigquery``.
 
-Implements the ``BQClient`` Protocol declared in
-``s2_gharchive_gcs_parquet_to_bq_raw``. s2's pure logic depends only on
-the Protocol; this adapter is the one real-SDK implementation. Unit
-tests substitute a hand-rolled fake with the same shape; integration
-tests against dev BigQuery exercise this adapter directly.
+Implements two Protocols: ``BQClient`` from ``s2_gharchive_gcs_parquet_to_bq_raw``
+(partition-metadata read + Parquet load), and ``AuditBQClient`` from
+``raw_ingest_audit`` (per-hour priors read + one-row append). One adapter
+class so one ``bigquery.Client`` serves both responsibilities during an
+attempt.
 
 Spec:
 - data_contract.md §4.1 (raw_gharchive_events partitioning: hourly on
   ``created_at``, 3-day retention — the adapter reads the expiration so
   s2's FM-13 check can refuse an already-expired hour)
+- data_contract.md §4.5 (raw_ingest_audit: load-jobs-only writes,
+  ``tabledata.list`` reads — the audit table is tiny by design)
 - data_contract.md §4.6 FM-14 (``rows_loaded`` must equal
   ``parquet_rows``; the adapter surfaces BigQuery's ``output_rows``)
 - cost_model.md §10 (``component`` label on every billable operation)
@@ -21,8 +23,11 @@ the client.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from google.cloud import bigquery
 
+from osp_ingest.raw_ingest_audit import AuditRow
 from osp_ingest.s2_gharchive_gcs_parquet_to_bq_raw import LoadJobOutcome
 
 
@@ -87,6 +92,30 @@ class BigQueryAdapter:
             bq_load_job_id=job.job_id,
             rows_loaded=job.output_rows,
         )
+
+    def fetch_prior_attempts(
+        self, *, table_fqn: str, event_hour: datetime
+    ) -> list[AuditRow]:
+        """Return every ``raw_ingest_audit`` row for ``event_hour``.
+
+        Reads via ``client.list_rows`` (``tabledata.list``, free per
+        data_contract.md §4.5). The audit table is unpartitioned and
+        small (``tables.tf`` ``raw_ingest_audit`` comment), so iterating
+        and filtering in Python is cheap and stays free.
+        """
+        raise NotImplementedError
+
+    def append_audit_row(
+        self, *, table_fqn: str, row: AuditRow, labels: dict[str, str]
+    ) -> None:
+        """Append one ``AuditRow`` via ``load_table_from_json``.
+
+        ``WRITE_APPEND`` with an explicit schema built from
+        ``AUDIT_SCHEMA``; load jobs only (cost_model §4.4). ``labels``
+        carries ``component`` per cost_model §10. ``job.result()``
+        blocks so a load failure raises (DECISIONS §6).
+        """
+        raise NotImplementedError
 
 
 __all__ = ["BigQueryAdapter"]
