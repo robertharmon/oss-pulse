@@ -1,6 +1,6 @@
 # Decision Log
 
-> **18 sessions**, most recent 2026-12-09. A session-indexed history of
+> **19 sessions**, most recent 2026-12-14. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -27,6 +27,7 @@
 | 16 | 2026-12-08 | [M6 Finish, M7 Docs Scaffolding, s2 Pure Logic](Session16_20261208_m6_m7_finish_and_s2_pure_logic.md) | Orchestration & Observability / Foundation & Governance / Data Ingestion / Infrastructure & Cloud |
 | 17 | 2026-12-08 | [M3 Chain Assembly, Hour-Loop Retry, Final Red-Team Plan](Session17_20261208_m3_chain_hour_loop_red_team_plan.md) | Data Ingestion / Foundation & Governance |
 | 18 | 2026-12-09 | [M4 Red-Team Plan, HashiCorp CI Breach, ADR 0008 (Terraform for dev + prod)](Session18_20261209_m4_plan_adr0008_hashicorp_breach.md) | Infrastructure & Cloud / Foundation & Governance |
+| 19 | 2026-12-14 | [ADR 0008 Dev-Side Full Execution](Session19_20261214_adr0008_full_execution.md) | Infrastructure & Cloud / Foundation & Governance |
 
 ---
 
@@ -434,6 +435,39 @@ state.
   when local `=`-alignment eyeballing or description-length check
   missed something.
 
+- **S19** `current — ADR 0008 Accepted, dev fully Terraform-managed` — Can
+  ADR 0008 execute end-to-end on the dev side in one session, and does
+  HCSEC-2026-64 still block execution?
+  HashiCorp's Dec 11 bulletin narrowed the incident to HCP Terraform
+  (hosted) — open-source CLI, releases.hashicorp.com, and
+  HashiCorp-maintained providers verified not impacted; Signore1
+  signing key not compromised. ADR 0008 amended to drop the "safe to
+  resume" gate, kept the lock-file gate. Then all 8 §Implementation
+  plan steps landed in the same session: lock file, state bucket
+  (dev-hosted per Option A; §Cutover migration added to ADR 0008 —
+  B rejected as third-project ceremony, C rejected as losing the
+  dev-apply proof-of-flow), 3 dev SAs, dev bucket, gcf-artifacts AR
+  repo (new Step 4a — was missing from ADR 0008's original import
+  table; killswitch function removed from the table since
+  `killswitch.tf` deliberately doesn't Terraform-manage it), dev WIF
+  pool + provider, 11 IAM bindings (zero drift — Session 09's
+  bindings matched Terraform's declarations exactly), dev datasets
+  (1 import + 2 creates — first dev resources Terraform *created*,
+  not just adopted), dev Pub/Sub topic + Cloud Run self-invoker IAM.
+  3 Terraform code fixes also landed: prod-project data-source
+  gated by `oss-pulse-prod-tbd` sentinel with a `local.prod_project_number`
+  fallback (surfaces at import that Session 14's design assumed both
+  projects always exist); `wif_pool_id` default corrected `oss-pulse-gh`
+  → `github`; `wif_provider_id` default corrected `github` → `github-oidc`.
+  12 PRs merged total. Unblocks M3 s2, M3 `raw_ingest_audit` BQ wrapper,
+  M4 language-lookup (b), D2. ADR 0008 status flipped `Proposed` →
+  `Accepted` (dev-side). Prod-side applies at cutover per §Cutover
+  migration. **Operational finding worth repeating:** `gcloud storage
+  buckets update --versioning` / `--uniform-bucket-level-access` /
+  `--public-access-prevention` are silently no-ops on current Cloud Shell
+  gcloud; `gsutil versioning set on` / `gsutil ubla set on` /
+  `gsutil pap set enforced` worked. Supersedes S18's execution gate.
+
 - **S18** `Terraform on hold; dev/prod split decided` — Two things
   surfaced mid-session force the direction: (1) author_setup Part
   2 is already done (S09, missed earlier), so the real gate is
@@ -730,63 +764,56 @@ Scheduling, retries, alerting, dashboards, consumer layer.
 
 ## Current Outlook
 
-**Where we are:** M1 done (`m1-done`), M2 closed after **S10**. **M3's
-s1 stage is now code-complete in-process** after **S11**: fetch, parse,
-validate, transform, Parquet-bytes, upload, and `ingest_hour`
-orchestrator all land on `build/agentic`, with 293 tests passing (0
-xfailed), live measurement recorded (130 MiB peak, 2.3–2.5 s wall
-against a real GH Archive hour), and an end-of-milestone red-team
-round completed. The one bug the round found (FM-06 nested-null in
-`actor.id` / `repo.id`) is fixed. s1 doesn't deploy yet — s2, the
-`raw_ingest_audit` writer, and the hour-loop retry at the Cloud Run
-entrypoint all need either dev BigQuery (s2 + audit) or the cutover
-(Cloud Run entry). The red-team round also surfaced a verifier
-mismatch: red-proof (TDD-flow) can't apply to adversarial tests
-(post-hoc regressions); exempted in PR #80 with an ADR 0002 §5
-amendment. Coverage baseline has shrunk from 32 IDs to 20.
-- `main` is still at `baseline-pre-agentic`.
-- `build/agentic` carries fourteen S11 PRs (#68–#81) on top of S10's
-  state. Dev GCP project `oss-pulse-dev-2026` unchanged from S09/S10.
-- **Dev cloud resources exist** in `oss-pulse-dev-2026`: all S09
-  resources plus the `osp_analytics_dev` dataset and the `hello_world`
-  table (S10). No new resources from S11 (its PRs are all in-process
-  Python + docs). No prod resources yet.
+**Where we are:** M1 `m1-done`. M2 closed (**S10**). **M3 is
+in-process code-complete** (**S11** s1 + red-team; **S12** audit pure
+logic; **S13** s2 pure logic; **S16** s2 I/O structure; **S17** hour-loop
+retry). **M4** has ADR 0006 (**S13**) and language-lookup sub-item (a)
+(**S13** PR #87); red-team plan drafted (**S18**). **M5** Terraform code
+~90% landed (**S13**–**S15**). **M6** dashboard end-to-end on fixtures
+(**S15**–**S16**). **S19 cleared the dev-BigQuery chokepoint**: ADR 0008
+executed end-to-end dev-side; `osp_raw_dev`, `osp_staging_dev`,
+`osp_analytics_dev` live and Terraform-managed. ADR 0008 flipped to
+**Accepted**.
+- `main` still at `baseline-pre-agentic`.
+- `build/agentic` is the active branch. Dev project
+  `oss-pulse-dev-2026` now fully Terraform-managed (every S09
+  resource adopted via import; two datasets created). No prod
+  resources yet.
+- **State lives in `osp-terraform-state` in the dev project**
+  (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
+  bucket at cutover.
 
-**What's open:**
-- **s2 (`s2_gharchive_gcs_parquet_to_bq_raw`)** — BigQuery load from a
-  GCS Parquet blob with `WRITE_TRUNCATE` on the hour's partition,
-  reconciliation on `lines_read = parquet_rows = rows_loaded`, and the
-  `component` label on the load job. Needs dev BigQuery.
-- **`raw_ingest_audit` writer** — BQ load job from the `IngestResult`
-  dataclass S11 landed. Needs dev BigQuery.
-- **Hour-loop retry at the Cloud Run entry point** — contract §3.3's
-  "retry every hour from the last 24 with no success and fewer than 3
-  failed scheduled attempts since its last success." Needs the Cloud
-  Run entrypoint design; mockable before deploy.
-- **B11 remaining:** contract ↔ dbt diff, `full_refresh: false` scanner,
-  and the real `dbt build --empty` required check (M4); access matrix ↔
-  Terraform, retention/soft-delete/cleanup-policy scanner and
-  dev-dataset-expiration scanner (M5). Pattern from S10 still applies.
-- **Dev-spike remainder:** item 1 (storage incl. time travel), item 3
-  (JSON-column reads), item 5 (`insert_overwrite` incremental) and the
-  representative part of item 2 — all need M3's real raw data; item 6
-  (buildpack image sizes) at M7. **Item 5 (ingest runtime/memory) has
-  a local lower bound from S11**; the Cloud Run number waits for the
-  cutover.
+**What's open (post-S19):**
+- **M3 s2 I/O wire-up** — load-job orchestration + reconciliation,
+  built on the S16 pure-logic layer. Dev BigQuery now available.
+- **`raw_ingest_audit` BQ writer** — the load-job + `tabledata.list`
+  wrapper around S12's pure logic. Dev BigQuery now available.
+- **M4 language-lookup sub-item (b)** — BQ swap integration (load jobs
+  to staging, `CREATE OR REPLACE` swap). Dev BigQuery now available.
+- **D2** — hello-world dbt model's real CI run. Dev BigQuery now available.
+- **M4 marts, reconciliation, red-team round** — ADR 0006 path for
+  language-lookup; four marts; balancing-count tests; the S18 plan.
+- **Hour-loop retry at the Cloud Run entry point** (S17 landed pure
+  logic; deploy wire-up waits on cutover).
+- **ADR 0008 Step 4b** — dev `cloud-run-source-deploy` AR repo
+  auto-provisions on first `gcloud run jobs deploy --source` to dev
+  (first M3 s2 Cloud Run deploy). Import after that lands.
+- **Dev state-bucket IAM** — follow-up: `osp-ci-dev` needs
+  `storage.objectViewer` on `osp-terraform-state` before CI can run
+  `terraform plan` against the new backend.
+- **B11 remaining:** contract ↔ dbt diff, `full_refresh: false` scanner
+  and `dbt build --empty` required check (M4). M5 verifier trio is
+  deferred past v1 (**S15**).
 - **Author actions carried from S10:** `OPEN_LOOPS.md` CI status checks
   → `protect-main`.
-- **Quiz 07** still declined; no Quiz 09–11 (no ELI5 topics in those
-  sessions).
 
-**What's next:** s2 ingest when the dev project allows a BQ load job
-(either a one-off author permission-grant for the agent machine's
-identity, or once a CI job is wired up). Until then, adjacent
-mockable work: either begin s2 stubs with a fake BQ client, or move
-to M4 verifier scaffolding that doesn't need the target files yet.
+**What's next:** any of the dev-BQ cohort (M3 s2, audit writer, M4-b,
+D2). M3 s2 is the highest-leverage — finishing M3 unlocks the M3→M4
+flow and gets ingest running end-to-end against dev.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
   ADR.
-- **ADR 0002, ADR 0003 and the security doc:** at the cutover, or if the
-  kill switch fires, or an agent PR weakens a check.
+- **ADR 0002, ADR 0003, ADR 0008 and the security doc:** at the cutover,
+  or if the kill switch fires, or an agent PR weakens a check.
 - **Cost model:** by 2027-08-01, before alerting charges can start.
