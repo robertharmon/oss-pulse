@@ -128,7 +128,7 @@ Headline findings:
   conservative.
 - **Parquet barely compresses the payload** — output is 0.99× the
   gzipped source, consistent with the Nov measurement in §2. The
-  `payload` JSON column dominates; Zstandard can't improve much on
+  `payload` STRING column dominates; Zstandard can't improve much on
   already-compressed JSON.
 
 **§9 item 2 — `dbt build --empty` billing (partial).** Run via
@@ -456,7 +456,7 @@ below; the follow-up PRs apply them to those docs.
   applies to zero-row queries). **Partial 2026-12-03, see §2.1.**
   Scalar-only models (e.g. `hello_world`) bill 0; the 10 MB-minimum
   question needs a model with a real `FROM`, which waits for M3.
-- Bytes billed when staging reads `payload.action` from the `payload` JSON
+- Bytes billed when staging reads `JSON_VALUE(payload, '$.action')` from the `payload` STRING
   column: is the whole column billed? Read `total_bytes_billed` from the
   finished job, not a dry run; a dry run reports the whole column as an
   upper bound.

@@ -42,7 +42,7 @@ locals {
     { name = "org_id", type = "INTEGER", mode = "NULLABLE", description = "GH Archive org.id when present." },
     { name = "org_login", type = "STRING", mode = "NULLABLE", description = "GH Archive org.login when present." },
     { name = "is_public", type = "BOOLEAN", mode = "REQUIRED", description = "GH Archive public." },
-    { name = "payload", type = "JSON", mode = "NULLABLE", description = "Entire GH Archive payload, preserved verbatim." },
+    { name = "payload", type = "STRING", mode = "NULLABLE", description = "Entire GH Archive payload, preserved verbatim as a JSON-encoded string. STRING not JSON because pyarrow has no JSON dtype and BigQuery rejects STRING-Parquet into a JSON column; `JSON_VALUE(payload, '$.key')` accepts STRING so staging extractions are unchanged." },
     { name = "created_at", type = "TIMESTAMP", mode = "REQUIRED", description = "GH Archive created_at. Event time." },
     { name = "event_hour", type = "TIMESTAMP", mode = "REQUIRED", description = "TIMESTAMP_TRUNC(created_at, HOUR). Partition key." },
     { name = "ingest_run_id", type = "STRING", mode = "REQUIRED", description = "UUID of the ingest invocation that landed the row." },
