@@ -264,6 +264,17 @@ the Terraform state in a consistent state.
     `gcloud run jobs deploy --source` against dev at M3's s2 stage,
     at which point a follow-up import (Step 4b, TBD) lands it.
 5. **Import PR 3 — dev WIF pool + provider.**
+   **Done 2026-12-14.** `google_iam_workload_identity_pool.dev` and
+   `google_iam_workload_identity_pool_provider.dev_github` imported
+   (actual resource names, not the preliminary `github_dev` /
+   `github_oidc_dev` in the table above; pool ID is `github`, provider
+   ID is `github-oidc`, both matching Session 09 — `wif_pool_id` and
+   `wif_provider_id` defaults fixed to match before the import).
+   Reconciled via `terraform apply -target=…`: pool description +
+   display_name; provider description + display_name + the
+   `attribute.gh_env = assertion.environment` attribute mapping
+   (additive, needed for prod's GitHub Environment gating; harmless
+   for dev). Final plan clean.
 6. **Import PR 4 — dev IAM bindings.** The largest import batch;
    split across subjects if needed.
 7. **Dev apply 1 — datasets.** `terraform apply` with resources
