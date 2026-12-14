@@ -108,11 +108,20 @@ topic from §2.1 that the kill switch subscribes to:
 | SA `osp-builder-dev` | `google_service_account.osp_builder_dev` | `terraform/service_accounts.tf` |
 | SA `osp-ci-dev` | `google_service_account.osp_ci_dev` | `terraform/service_accounts.tf` |
 | SA `osp-killswitch-dev` | *(declared)* | `terraform/service_accounts.tf` |
-| Bucket `osp-raw-events-dev` | `google_storage_bucket.osp_raw_events_dev` | `terraform/buckets.tf` |
+| Bucket `osp-raw-events-dev` | `google_storage_bucket.raw_events_dev` | `terraform/buckets.tf` |
 | WIF pool `github` (dev) | `google_iam_workload_identity_pool.github_dev` | `terraform/wif.tf` |
 | WIF provider `github-oidc` (dev) | `google_iam_workload_identity_pool_provider.github_oidc_dev` | `terraform/wif.tf` |
-| Kill-switch function `osp-killswitch-dev` | `google_cloudfunctions2_function.osp_killswitch_dev` | `terraform/killswitch.tf` |
 | Every IAM binding Session 09 attached | various `google_*_iam_member` | `terraform/iam.tf` |
+
+**Not imported, by design:** the `osp-killswitch-dev` Cloud Functions
+gen2 resource. `killswitch.tf` (header comment, from Session 13 PR
+#96) explicitly leaves the function out of Terraform because `gcloud
+functions deploy --gen2` reshapes `build_config` on every invocation
+and would fight an `import {}` block forever. `killswitch/deploy.sh`
+keeps managing the function source in both envs; Terraform owns the
+Pub/Sub topic and the surrounding IAM bindings only. This ADR's
+earlier (2026-12-09) draft listed the function in the import table —
+removed 2026-12-14 (see Change log).
 
 **Datasets NOT yet created:** `osp_raw_dev` and `osp_staging_dev` don't
 exist yet (only `osp_analytics_dev`, auto-created by dbt's hello-world
@@ -226,7 +235,26 @@ the Terraform state in a consistent state.
    for how state moves to a prod-owned bucket at cutover.
 3. **Import PR 1 — dev SAs.** `terraform import google_service_account.osp_builder_dev ...` and the same for `osp_ci_dev` and `osp_killswitch_dev`. Confirm `terraform plan: no changes` after each.
    **Done 2026-12-14.** All three imported; Session 09 drift (display-name / description) reconciled in-place via `terraform apply -target=…`; final plan clean. First real `terraform apply` against dev. See `FOUNDATION_BACKLOG.md` C10 for details.
-4. **Import PR 2 — dev bucket + kill-switch function.** Same pattern.
+4. **Import PR 2 — dev bucket.** Same pattern as PR 1, single
+   resource: `google_storage_bucket.raw_events_dev`. The kill-switch
+   function is deliberately not Terraform-managed (see "Not imported,
+   by design" note above the import table), so this step shrank to
+   one resource.
+   **Done 2026-12-14.** Bucket imported; drift reconciled via
+   `terraform apply -target=…` — labels added (`app`, `component`,
+   `env`, `managed_by`) and soft-delete turned off (`604800 -> 0`) to
+   match the declaration. Final plan clean. Also surfaced: Session 09
+   created `gcf-artifacts-dev` Artifact Registry repo (auto-provisioned
+   by `gcloud functions deploy --gen2`) that ADR 0008's import table
+   doesn't list — tracked as Step 4a follow-up.
+
+4a. **Import PR 2a — dev gcf-artifacts Artifact Registry repo.**
+    One resource: `google_artifact_registry_repository.gcf_artifacts_dev`.
+    Session 09's `./deploy.sh dev …` run of the kill-switch deploy
+    auto-provisioned this; Terraform declares it anyway so a fresh
+    prod setup gets the labels + cleanup policy declaratively.
+    Not in the 2026-12-09 original import table; added 2026-12-14
+    after the bucket import surfaced it.
 5. **Import PR 3 — dev WIF pool + provider.**
 6. **Import PR 4 — dev IAM bindings.** The largest import batch;
    split across subjects if needed.
@@ -353,3 +381,14 @@ import cleanly), re-open this ADR.
   prod-project bucket at cutover. Step 2 rewritten to name the dev
   project and the lifecycle rule. Alternatives B (ops project) and C
   (local state) recorded.
+- 2026-12-14 — Removed the kill-switch function row from the import
+  table and from Step 4. `killswitch.tf`'s header comment
+  (Session 13, PR #96) decided the function is not Terraform-managed;
+  this ADR's first draft carried a stale assumption. Bucket Terraform
+  address corrected from the preliminary `osp_raw_events_dev` to the
+  real `raw_events_dev`.
+- 2026-12-14 — Step 4 (Import PR 2 — dev bucket) done. Labels and
+  soft-delete reconciled via `terraform apply -target=…`; final plan
+  clean. Added Step 4a tracking the `gcf-artifacts-dev` Artifact
+  Registry repo that surfaced as a "will be created" in the plan —
+  needs its own small import PR before the broader IAM import PR.
