@@ -228,9 +228,15 @@ phase, the cloud account mirrors what the operating docs promise.
   per project per DECISIONS.md §1. Done when: a deliberate 11 GB `SELECT`
   is rejected.
 
-- [ ] **C3. Terraform remote state bucket** — GCS bucket for Terraform
+- [~] **C3. Terraform remote state bucket** — GCS bucket for Terraform
   state, versioned, lifecycle-protected. The one bucket Terraform doesn't
   manage. Done when: `terraform init` points at it.
+  - **Status (2026-12-14):** bucket created by hand in the dev project
+    per ADR 0008 §Cutover migration (Option A — host in dev during
+    build-out, migrate to prod at cutover); `terraform/backend.tf`
+    wires the `backend "gcs"` block. Item flips to `[x]` once the
+    author runs `terraform init -migrate-state` in Cloud Shell and
+    the first state file appears in the bucket.
 
 - [x] **C4. Terraform repo structure** — `terraform/` with `main.tf`,
   `variables.tf`, `outputs.tf`, `providers.tf`, `versions.tf`. Done when:

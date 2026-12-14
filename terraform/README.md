@@ -26,7 +26,7 @@ For the one-time adoption of Session 09's manually-created resources (ADR 0008 e
 4. Commit the state-changing step (the import itself, via the Terraform state backend); the `.tf` files don't change.
 5. Next CI plan confirms "no changes" cleanly.
 
-**Status (2026-12-14):** execution gate cleared — `.terraform.lock.hcl` committed, pinning `hashicorp/google 6.50.0` with checksums for `linux_amd64`, `darwin_amd64`, `darwin_arm64` and `windows_amd64`. Produced via `terraform init` + `terraform providers lock` in the author's Cloud Shell. HCSEC-2026-64 scope narrowed to HCP Terraform per HashiCorp's Dec 11 update (ADR 0008 Change log). Next: the backend audit and the dev-resource import PRs (ADR 0008 §Implementation plan).
+**Status (2026-12-14):** execution gate cleared — `.terraform.lock.hcl` committed, pinning `hashicorp/google 6.50.0` with checksums for `linux_amd64`, `darwin_amd64`, `darwin_arm64` and `windows_amd64`. Produced via `terraform init` + `terraform providers lock` in the author's Cloud Shell. HCSEC-2026-64 scope narrowed to HCP Terraform per HashiCorp's Dec 11 update (ADR 0008 Change log). Backend wired: `backend "gcs"` points at `osp-terraform-state` in the dev project (ADR 0008 §Cutover migration — state moves to a prod-owned bucket at cutover). Next: the dev-resource import PRs (ADR 0008 §Implementation plan step 3 onward).
 
 ## Provider upgrades
 

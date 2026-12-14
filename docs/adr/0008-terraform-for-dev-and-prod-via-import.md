@@ -217,11 +217,13 @@ Each step is one PR; each PR is reviewable in isolation; each leaves
 the Terraform state in a consistent state.
 
 1. **Lock file.** `terraform init` → commit `.terraform.lock.hcl`.
-2. **Backend audit.** Confirm the state bucket exists, confirm the
-   backend is configured, confirm `terraform plan` can read current
-   state. (Backend bucket is `osp-terraform-state` per
-   `variables.tf`; may need to be created by hand if it doesn't
-   exist.)
+2. **Backend audit.** Create `osp-terraform-state` **in the dev
+   project** (`oss-pulse-dev-2026`): versioned, uniform bucket-level
+   access, public-access-prevention, lifecycle rule to delete
+   noncurrent versions past the 10 newest. Add a `backend "gcs"`
+   block to `terraform/backend.tf`. Run `terraform init
+   -migrate-state` in Cloud Shell to wire it. See §Cutover migration
+   for how state moves to a prod-owned bucket at cutover.
 3. **Import PR 1 — dev SAs.** `terraform import google_service_account.osp_builder_dev ...` and the same for `osp_ci_dev` and `osp_killswitch_dev`. Confirm `terraform plan: no changes` after each.
 4. **Import PR 2 — dev bucket + kill-switch function.** Same pattern.
 5. **Import PR 3 — dev WIF pool + provider.**
@@ -234,6 +236,55 @@ the Terraform state in a consistent state.
 
 Each step's "done when": `terraform plan: no changes` on the dev side
 of the plan output.
+
+## Cutover migration (state bucket dev → prod)
+
+**Amended 2026-12-14.** The access matrix §3 designs
+`osp-terraform-state` as a prod-project resource with prod-SA IAM
+bindings (`osp-tf-plan-prod`, `osp-tf-apply-prod`). But prod doesn't
+exist during the build-out (FOUNDATION_BACKLOG C1 is `[ ]`), and
+ADR 0008 Step 2 needs a backend now for the dev-import PRs.
+
+**Chosen (Option A, 2026-12-14):** host `osp-terraform-state` in the
+**dev** project (`oss-pulse-dev-2026`) during the build-out; migrate
+to a prod-owned bucket at cutover.
+
+Alternatives weighed:
+- **B.** New "ops" project owning the state bucket. Cleaner blast
+  radius; one more GCP project to create, bill and kill-switch.
+  Rejected because dev's own kill switch already bounds blast radius
+  and a third project is extra ceremony for one-person operations.
+- **C.** Keep state local during the build-out, switch to gcs only at
+  cutover. Simplest. Rejected because it half-defeats the ADR's
+  "prove the apply flow against dev" purpose — CI's `terraform plan`
+  couldn't share state with the author's Cloud Shell.
+
+**Cutover migration (one-time, in `docs/cutover_runbook.md`):**
+
+1. Prod project and prod SAs exist (FOUNDATION_BACKLOG C1 + M5
+   Terraform landed in a dry-apply against dev).
+2. Author creates `osp-terraform-state` **in the prod project**, same
+   versioning / lifecycle / UBLA / PAP settings.
+3. `gsutil cp -r gs://osp-terraform-state/* gs://osp-terraform-state-prod/`
+   — but the bucket names must be identical, so this is actually a
+   rename:
+   a. `gcloud storage mv gs://osp-terraform-state gs://osp-terraform-state-dev-archive`
+      (rename the dev bucket out of the way, keep as rollback).
+   b. Create `osp-terraform-state` fresh in the prod project.
+   c. `gsutil cp -r gs://osp-terraform-state-dev-archive/oss-pulse/ gs://osp-terraform-state/oss-pulse/`.
+4. `terraform init -reconfigure` locally — points at the new bucket
+   (same name, different project).
+5. `terraform plan` → must show "no changes" before any apply.
+6. Delete the dev-archive bucket once the first prod apply succeeds
+   cleanly.
+
+**Risk.** If the dev project's kill switch fires during the build-out
+and unlinks billing, the state bucket is at risk of deletion (Google
+warns resources *might be irretrievably deleted*). Mitigation: state
+versioning keeps last 10 noncurrent versions, and every import is a
+small discrete PR — re-running imports costs hours, not days. The
+alternative (prod from day one) carries the same risk against prod's
+kill switch, plus the cost of bringing prod up early.
 
 ## Follow-ups to apply after approval
 
@@ -296,3 +347,8 @@ import cleanly), re-open this ADR.
   claim remains uncorroborated. Header, §Context and §Execution timing
   updated: the "HashiCorp safe-to-resume" gate is dropped; the lock
   file gate remains.
+- 2026-12-14 — Added §Cutover migration: state bucket hosted in the
+  dev project during the build-out (Option A), migrates to a
+  prod-project bucket at cutover. Step 2 rewritten to name the dev
+  project and the lifecycle rule. Alternatives B (ops project) and C
+  (local state) recorded.
