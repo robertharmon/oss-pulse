@@ -1,7 +1,7 @@
 # ADR 0008 — Terraform owns both dev and prod; dev resources adopted via `terraform import`
 
-> **Status:** Proposed (execution deferred until the HashiCorp CI
-> breach advisory clears — see §Execution timing)
+> **Status:** Proposed (execution gated on committing a `.terraform.lock.hcl`
+> — see §Execution timing, amended 2026-12-14)
 > **Date:** 2026-12-09
 > **Authors:** Robert Harmon
 > **Amends:** `docs/author_setup.md` §2.2 (dev resources will transition
@@ -9,6 +9,18 @@
 > [ADR 0002](0002-agentic-build-out-and-isolated-dev.md) §2 (the "same
 > module manages both projects" shape was always the intent — this ADR
 > makes that explicit and names the adoption mechanism).
+>
+> **Update 2026-12-14 — HashiCorp advisory scope narrowed.** HashiCorp's
+> Dec 11 update to HCSEC-2026-64 clarifies that the incident affects
+> **HCP Terraform (hosted)**, not the open-source Terraform CLI or
+> self-hosted Terraform. Releases on `releases.hashicorp.com` were
+> verified authentic; HashiCorp-maintained providers (AWS, Azure, GCP)
+> were verified; the Signore1 signing key was **not** found compromised.
+> The earlier Aikido claim about release-signing-key exfiltration
+> (cited in §Context below) is not corroborated by HashiCorp's own
+> reporting. oss-pulse uses the open-source CLI and the Google provider
+> from the public registry, so the "not impacted" bucket applies.
+> §Execution timing is relaxed accordingly.
 
 ## Context
 
@@ -45,11 +57,17 @@ cutover is boring in exactly the proportion to how much of the apply
 flow has already been exercised against dev.
 
 **The HashiCorp CI breach** (announced 2026-12-05, advisory
-HCSEC-2026-64) creates a short-term pause on *any* Terraform work:
-HashiCorp asks users to avoid automated upgrades, and third-party
-researchers (Aikido) report release signing keys among the exfiltrated
-material. This ADR's **decision** doesn't depend on the breach, but
-**execution timing** does.
+HCSEC-2026-64) initially created a short-term pause on *any* Terraform
+work: HashiCorp asked users to avoid automated upgrades, and a
+third-party report (Aikido) claimed release signing keys were among
+the exfiltrated material. **Updated 2026-12-14:** HashiCorp's Dec 11
+bulletin narrows the scope to HCP Terraform, reports no evidence that
+published releases or HashiCorp-maintained providers were compromised,
+and states the Signore1 signing key was not compromised. The Aikido
+claim is unverified by HashiCorp's own reporting. This ADR's
+**decision** didn't depend on the breach; **execution timing** no
+longer depends on a HashiCorp "safe to resume" statement — see
+§Execution timing.
 
 ## Decision
 
@@ -164,24 +182,34 @@ higher portfolio value than destroy-and-recreate.
 
 ## Execution timing
 
-Decision is **approved for execution** when all three hold:
+**Amended 2026-12-14** after HashiCorp's Dec 11 update to HCSEC-2026-64
+narrowed the incident's scope to HCP Terraform (see §Context).
 
-1. HashiCorp issues a "safe to resume" statement or equivalent in
-   their advisory updates to HCSEC-2026-64.
-2. A `terraform init` in a trusted environment (author's Cloud Shell
+Decision is **approved for execution** when both hold:
+
+1. A `terraform init` in a trusted environment (author's Cloud Shell
    or a fresh GitHub Actions runner) succeeds and produces a
    `.terraform.lock.hcl`.
-3. The lock file is committed to the repo via a PR.
+2. The lock file is committed to the repo via a PR.
 
-**Until then:** no `terraform init`, no `terraform apply`, no provider
-upgrades. `terraform plan` in CI continues against the pinned
-versions already cached; it's a validation-only path and does not
-pull new binaries.
+The earlier gate on a HashiCorp "safe to resume" statement is
+dropped: oss-pulse uses the open-source Terraform CLI and
+HashiCorp-maintained Google provider, both of which HashiCorp's Dec
+11 bulletin classifies as not impacted. The pin-with-a-lock-file
+discipline is retained because it matches HashiCorp's standing
+guidance and is step 1 of the implementation plan anyway.
 
-**Agent work during the pause.** M3 BQ-adapter and downstream work
-stays blocked. Agent does non-BQ work: session docs, additional
-red-team plans, doc-coverage improvements, polish PRs. No `bq mk`
-stopgap per Alternative B.
+**Until the lock file lands:** no `terraform init` outside the
+trusted environment that produces it, no `terraform apply`, no
+provider upgrades. `terraform plan` in CI continues against the
+pinned versions already cached; it's a validation-only path and does
+not pull new binaries.
+
+**Agent work until then.** M3 BQ-adapter and downstream work stays
+blocked on dev datasets, which the first dev apply creates. Agent
+does non-BQ work in the meantime: session docs, red-team plans,
+doc-coverage improvements, polish PRs. No `bq mk` stopgap per
+Alternative B.
 
 ## Implementation plan (when execution is cleared)
 
@@ -261,3 +289,10 @@ import cleanly), re-open this ADR.
 ## Change log
 
 - 2026-12-09 — draft; status Proposed.
+- 2026-12-14 — Amended after HashiCorp's Dec 11 update to
+  HCSEC-2026-64: incident scope narrowed to HCP Terraform; open-source
+  CLI and HashiCorp-maintained providers verified not impacted;
+  Signore1 signing key not compromised; the earlier Aikido signing-key
+  claim remains uncorroborated. Header, §Context and §Execution timing
+  updated: the "HashiCorp safe-to-resume" gate is dropped; the lock
+  file gate remains.

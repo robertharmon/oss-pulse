@@ -92,8 +92,11 @@ and merges every PR, and does the first prod bring-up (cutover) by hand.
   [ADR 0008](docs/adr/0008-terraform-for-dev-and-prod-via-import.md).
   Session 09's manually-created dev resources are adopted via
   `terraform import`; future dev changes go through PRs. Execution is
-  deferred until the HashiCorp CI breach advisory (HCSEC-2026-64)
-  clears — no `terraform init` or `terraform apply` in the interim.
+  gated on committing a `.terraform.lock.hcl` (ADR 0008 §Execution
+  timing, amended 2026-12-14 after HashiCorp's Dec 11 bulletin narrowed
+  HCSEC-2026-64 to HCP Terraform) — no `terraform init` outside the
+  trusted environment that produces the lock, and no `terraform
+  apply`, until it lands.
 - **Agent hard limits:**
   - Never create accounts or projects.
   - Never touch billing.
