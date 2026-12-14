@@ -84,45 +84,51 @@ def test_bq_adapter_loads_parquet_into_dev_raw_table() -> None:
     blob_path = f"integration-tests/{uuid.uuid4()}.parquet"
     gcs_uri = f"gs://{bucket_name}/{blob_path}"
 
-    with storage.Client(project=project) as gcs_client:
-        blob = gcs_client.bucket(bucket_name).blob(blob_path)
-        blob.upload_from_string(
-            parquet_bytes, content_type="application/vnd.apache.parquet"
-        )
+    # ``google.cloud.storage.Client`` does not implement the context
+    # manager protocol (unlike ``bigquery.Client``), so we instantiate it
+    # without ``with``. DECISIONS §7 (``with`` blocks everywhere) applies
+    # only to clients that support the protocol; urllib3 connection pools
+    # inside the storage client clean up on GC, which is the accepted
+    # pattern in the google-cloud-python libraries.
+    gcs_client = storage.Client(project=project)
+    blob = gcs_client.bucket(bucket_name).blob(blob_path)
+    blob.upload_from_string(
+        parquet_bytes, content_type="application/vnd.apache.parquet"
+    )
 
-        try:
-            with bigquery.Client(project=project) as bq_client:
-                adapter = BigQueryAdapter(bq_client)
+    try:
+        with bigquery.Client(project=project) as bq_client:
+            adapter = BigQueryAdapter(bq_client)
 
-                # Contract §4.1: 3-day partition retention on the dev
-                # raw table. 3 * 24 * 60 * 60 * 1000 = 259_200_000 ms.
-                assert (
-                    adapter.get_partition_expiration_ms(table_fqn)
-                    == 3 * 24 * 60 * 60 * 1000
+            # Contract §4.1: 3-day partition retention on the dev
+            # raw table. 3 * 24 * 60 * 60 * 1000 = 259_200_000 ms.
+            assert (
+                adapter.get_partition_expiration_ms(table_fqn)
+                == 3 * 24 * 60 * 60 * 1000
+            )
+
+            try:
+                outcome = adapter.load_parquet_from_gcs(
+                    gcs_uri=gcs_uri,
+                    table_fqn=table_fqn,
+                    partition_date=partition_date,
+                    labels={"component": "integration-test"},
                 )
 
-                try:
-                    outcome = adapter.load_parquet_from_gcs(
-                        gcs_uri=gcs_uri,
-                        table_fqn=table_fqn,
-                        partition_date=partition_date,
-                        labels={"component": "integration-test"},
-                    )
+                # FM-14: adapter surfaces BigQuery's output_rows.
+                assert outcome.rows_loaded == 3
+                assert outcome.bq_load_job_id
 
-                    # FM-14: adapter surfaces BigQuery's output_rows.
-                    assert outcome.rows_loaded == 3
-                    assert outcome.bq_load_job_id
-
-                    event_hour_iso = event_hour.isoformat()
-                    query = f"SELECT COUNT(*) AS n FROM `{table_fqn}` WHERE event_hour = TIMESTAMP('{event_hour_iso}')"  # noqa: S608, E501 - table_fqn built from our own env var
-                    result = list(bq_client.query(query).result())
-                    assert result[0]["n"] == 3
-                finally:
-                    # Drop the synthetic rows from the partition even on
-                    # failure. Dev's 7-day default + the 3-day partition
-                    # expiration are the backstops.
-                    event_hour_iso = event_hour.isoformat()
-                    cleanup = f"DELETE FROM `{table_fqn}` WHERE event_hour = TIMESTAMP('{event_hour_iso}')"  # noqa: S608, E501 - table_fqn built from our own env var
-                    bq_client.query(cleanup).result()
-        finally:
-            blob.delete()
+                event_hour_iso = event_hour.isoformat()
+                query = f"SELECT COUNT(*) AS n FROM `{table_fqn}` WHERE event_hour = TIMESTAMP('{event_hour_iso}')"  # noqa: S608, E501 - table_fqn built from our own env var
+                result = list(bq_client.query(query).result())
+                assert result[0]["n"] == 3
+            finally:
+                # Drop the synthetic rows from the partition even on
+                # failure. Dev's 7-day default + the 3-day partition
+                # expiration are the backstops.
+                event_hour_iso = event_hour.isoformat()
+                cleanup = f"DELETE FROM `{table_fqn}` WHERE event_hour = TIMESTAMP('{event_hour_iso}')"  # noqa: S608, E501 - table_fqn built from our own env var
+                bq_client.query(cleanup).result()
+    finally:
+        blob.delete()
