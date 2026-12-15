@@ -98,8 +98,10 @@ class RunConfig:
     - ``audit_table_fqn``: the ``raw_ingest_audit`` FQN this run writes
       to (``project.dataset.raw_ingest_audit``).
     - ``labels``: BigQuery load-job labels from cost_model.md §10; passed
-      through to ``AuditBQClient.append_audit_row`` and forwarded by
-      ``load_fn`` to the raw load job.
+      through to ``AuditBQClient.append_audit_row``. (The raw load job
+      issued by ``load_fn`` carries s2's own per-attempt label today;
+      widening s2's surface to also carry these run-level labels is
+      tracked in OPEN_LOOPS.)
     - ``lookback_hours``: size of the retry window
       (data_contract.md §3.3 says 24). Default 24; tests override.
     """
