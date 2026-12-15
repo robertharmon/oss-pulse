@@ -98,8 +98,10 @@ class FakeBQSDKClient:
 
     query_job_return: FakeQueryJob = field(default_factory=FakeQueryJob)
     load_job_return: FakeLoadJob = field(default_factory=FakeLoadJob)
+    list_rows_return: list[dict[str, Any]] = field(default_factory=list)
     query_calls: list[dict[str, Any]] = field(default_factory=list)
     load_json_calls: list[dict[str, Any]] = field(default_factory=list)
+    list_rows_calls: list[str] = field(default_factory=list)
 
     def query(
         self,
@@ -125,6 +127,10 @@ class FakeBQSDKClient:
             }
         )
         return self.load_job_return
+
+    def list_rows(self, table: str) -> list[dict[str, Any]]:
+        self.list_rows_calls.append(table)
+        return self.list_rows_return
 
 
 def _adapter(fake: FakeBQSDKClient) -> BigQueryAdapter:
@@ -210,6 +216,128 @@ class TestFetchRepoSetSince:
 
         job_config = fake.query_calls[0]["job_config"]
         assert job_config.labels == LABELS
+
+
+# -----------------------------------------------------------------------------
+# fetch_existing_cache
+# -----------------------------------------------------------------------------
+
+
+CACHE_FQN = TARGET_FQN
+
+
+def _cache_row_dict(row: CacheRow) -> dict[str, Any]:
+    """Shape a BQ Row returned by ``list_rows`` would take.
+
+    ``bigquery.Row`` supports ``row["name"]`` and ``dict(row)``; a plain
+    dict satisfies both for the adapter's lookups. Mirrors
+    ``_row_dict`` in ``tests/ingest/test_bq_adapter_audit.py``.
+    """
+    return {
+        "repo_id": row.repo_id,
+        "primary_language": row.primary_language,
+        "fetched_at": row.fetched_at,
+        "http_status": row.http_status,
+        "not_found": row.not_found,
+    }
+
+
+class TestFetchExistingCache:
+    def test_returns_empty_list_when_table_has_no_rows(self) -> None:
+        # ADR 0006 §3 note: no cache == every repo is bucket (a) new;
+        # first run post-cutover must not need a bootstrap step.
+        fake = FakeBQSDKClient(list_rows_return=[])
+
+        got = _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
+
+        assert got == []
+
+    def test_preserves_yield_order_without_sorting_or_dedup(self) -> None:
+        # Adapter layer is dumb — the orchestrator's prioritize() does
+        # the sort / dedup. Three rows yielded A, B, C come back A, B, C
+        # — AND the adapter does not dedup repo_id=101 appearing twice.
+        a = _make_cache_row(repo_id=303)
+        b = _make_cache_row(repo_id=101)
+        c = _make_cache_row(repo_id=101)
+        fake = FakeBQSDKClient(
+            list_rows_return=[
+                _cache_row_dict(a),
+                _cache_row_dict(b),
+                _cache_row_dict(c),
+            ]
+        )
+
+        got = _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
+
+        assert [r.repo_id for r in got] == [303, 101, 101]
+
+    def test_populates_all_five_columns(self) -> None:
+        # data_contract §5.7: the 5-column cache row. Every column
+        # survives the round-trip from the BQ row back into CacheRow.
+        source = _make_cache_row(
+            repo_id=42,
+            primary_language="Rust",
+            fetched_at=FETCHED_AT,
+            http_status=200,
+            not_found=False,
+        )
+        fake = FakeBQSDKClient(list_rows_return=[_cache_row_dict(source)])
+
+        got = _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
+
+        assert got == [source]
+
+    def test_fm16_null_path_round_trips(self) -> None:
+        # ADR 0006 §5 FM-16: 404 Not Found writes a row with
+        # primary_language=None, not_found=True, http_status=404.
+        # Nullable primary_language must come back as None, not "".
+        source = _make_cache_row(
+            repo_id=7,
+            primary_language=None,
+            fetched_at=FETCHED_AT,
+            http_status=404,
+            not_found=True,
+        )
+        fake = FakeBQSDKClient(list_rows_return=[_cache_row_dict(source)])
+
+        got = _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
+
+        assert len(got) == 1
+        row = got[0]
+        assert row.primary_language is None
+        assert row.not_found is True
+        assert row.http_status == 404
+
+    def test_passes_cache_fqn_to_list_rows(self) -> None:
+        # The free tabledata.list read gets the cache FQN verbatim —
+        # no backticks (not SQL), no suffix.
+        fake = FakeBQSDKClient(list_rows_return=[])
+
+        _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
+
+        assert fake.list_rows_calls == [CACHE_FQN]
+
+    def test_returns_a_list_of_cache_row_instances(self) -> None:
+        # Return type is list[CacheRow], not list[dict] and not a
+        # generator — prioritize() iterates it more than once in the
+        # orchestrator.
+        source = _make_cache_row(repo_id=1)
+        fake = FakeBQSDKClient(list_rows_return=[_cache_row_dict(source)])
+
+        got = _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
+
+        assert isinstance(got, list)
+        assert all(isinstance(r, CacheRow) for r in got)
+
+    def test_accepts_labels_kwarg_without_raising(self) -> None:
+        # Signature symmetry (Protocol docstring): tabledata.list is
+        # free so labels aren't billable here, but the method still
+        # accepts the kwarg so callers can pass one labels dict to any
+        # adapter method uniformly.
+        fake = FakeBQSDKClient(list_rows_return=[])
+
+        # Does not raise — stub signature accepts labels= kwarg.
+        _adapter(fake).fetch_existing_cache(cache_fqn=CACHE_FQN, labels=LABELS)
 
 
 # -----------------------------------------------------------------------------
