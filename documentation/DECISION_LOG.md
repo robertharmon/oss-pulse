@@ -1,6 +1,6 @@
 # Decision Log
 
-> **20 sessions**, most recent 2026-12-14. A session-indexed history of
+> **21 sessions**, most recent 2026-12-14. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -29,6 +29,7 @@
 | 18 | 2026-12-09 | [M4 Red-Team Plan, HashiCorp CI Breach, ADR 0008 (Terraform for dev + prod)](Session18_20261209_m4_plan_adr0008_hashicorp_breach.md) | Infrastructure & Cloud / Foundation & Governance |
 | 19 | 2026-12-14 | [ADR 0008 Dev-Side Full Execution](Session19_20261214_adr0008_full_execution.md) | Infrastructure & Cloud / Foundation & Governance |
 | 20 | 2026-12-14 | [s2 BQ Adapter Cohort: Adapter, Tables, Payload Fix, Integration Test](Session20_20261214_s2_bq_adapter_cohort.md) | Data Ingestion / Infrastructure & Cloud / Foundation & Governance |
+| 21 | 2026-12-14 | [AuditBQClient Adapter and Integration Test](Session21_20261214_audit_bq_writer.md) | Data Ingestion |
 
 ---
 
@@ -620,7 +621,10 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   dev BQ — each is <40 lines and better written alongside the
   integration test.
 
-- **S20** `current — M3 s2 end-to-end green against dev BQ` — Does
+- **S21** `current — M3 raw_ingest_audit adapter layer end-to-end green against dev BQ` — Now that the audit table exists and S12's pure logic is in, does a thin `BigQueryAdapter` wrapper over `load_table_from_json` + `tabledata.list` round-trip against dev BQ?
+  Yes, in two PRs. **#145** added a new `AuditBQClient` Protocol in `raw_ingest_audit.py` (two methods: `fetch_prior_attempts`, `append_audit_row`) and implemented both on `BigQueryAdapter` via the three-commit stub→red→green loop. 13 unit tests with hand-rolled `@dataclass` fakes (`FakeBQSDKClient`, `FakeLoadJob`), no `unittest.mock`. Green impl: `fetch_prior_attempts` reads via `client.list_rows` and filters by `event_hour` in Python (table is unpartitioned and tiny per `tables.tf` comment); `append_audit_row` uses `LoadJobConfig(source_format=NEWLINE_DELIMITED_JSON, write_disposition=WRITE_APPEND, schema=<built from AUDIT_SCHEMA via _audit_schema_fields>, labels=labels)`, one-row JSON payload with ISO-8601 timestamps, `job.result()` blocks (DECISIONS §6). Schema derivation reads `AUDIT_SCHEMA` directly through a narrow `_PA_TO_BQ_TYPE` map — one source of truth, no drift risk. **#146** added one integration test under `tests/integration/test_bq_adapter_audit.py` mirroring S20 PR #143's shape: round-trips three audit rows (two for `HOUR_A`, one for `HOUR_B`) against live dev BQ, asserts field-for-field equality on the `HOUR_A` fetch, cleans up via parameterized `DELETE … WHERE event_hour IN (@a, @b)` in `finally`. Cloud Shell run: **1 passed in 23.89s**. No type mismatches, no visibility delays, no cleanup leftovers — a cleaner cohort than S20 because every dependency (table, pure logic, red-proof carve-out) was already in place. **Pattern applied twice:** S20 (s2) + S21 (audit) both follow the Protocol-first seam from S16. Roadmap M3's `raw_ingest_audit` bullet's two concrete adapter sub-items are now green end-to-end; orchestrator wire-up (hour-loop retry calling `fetch_prior_attempts` + s1→s2→audit-append chain into one attempt) is the next natural PR.
+
+- **S20** `M3 s2 end-to-end green against dev BQ` — Does
   the BigQueryAdapter actually work, and what breaks when a Parquet
   load first hits a real table?
   Four PRs merged: **#140** `BigQueryAdapter` concrete impl behind
@@ -817,8 +821,12 @@ executed end-to-end dev-side; `osp_raw_dev`, `osp_staging_dev`,
 **Accepted**. **S20 proved M3 s2 end-to-end against dev BQ**:
 `BigQueryAdapter` landed with 12 unit tests + 1 integration test
 green; `raw_gharchive_events` + `raw_ingest_audit` tables live in
-dev; `payload` column type finalized as STRING (contract + Terraform
-updated, pyarrow has no JSON dtype).
+dev; `payload` column type finalized as STRING. **S21 proved M3
+audit adapter end-to-end against dev BQ**: `AuditBQClient` Protocol
+and two methods on `BigQueryAdapter` (fetch_prior_attempts via
+`tabledata.list`, append_audit_row via `load_table_from_json`
+WRITE_APPEND), 13 unit tests + 1 integration test green (23.89s in
+Cloud Shell).
 - `main` still at `baseline-pre-agentic`.
 - `build/agentic` is the active branch. Dev project
   `oss-pulse-dev-2026` now fully Terraform-managed (every S09
@@ -828,17 +836,19 @@ updated, pyarrow has no JSON dtype).
   (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
   bucket at cutover.
 
-**What's open (post-S20):**
-- **`raw_ingest_audit` BQ writer** — the load-job + `tabledata.list`
-  wrapper around S12's pure logic. Same `BigQueryAdapter` +
-  integration-test shape as S20.
+**What's open (post-S21):**
+- **M3 orchestrator wire-up** — chain `s1 → s2 → append_audit_row`
+  into one attempt, with `compute_attempt_number` called against
+  `fetch_prior_attempts` priors. S17 landed hour-loop retry pure
+  logic; S21 landed the audit adapter; this is the glue that calls
+  both from the ingest Cloud Run entrypoint. Deploy wire-up waits on
+  cutover.
 - **M4 language-lookup sub-item (b)** — BQ swap integration (load jobs
-  to staging, `CREATE OR REPLACE` swap). Dev BigQuery available.
+  to staging, `CREATE OR REPLACE` swap). Dev BigQuery available; same
+  Protocol-first seam as S20/S21.
 - **D2** — hello-world dbt model's real CI run. Dev BigQuery available.
 - **M4 marts, reconciliation, red-team round** — ADR 0006 path for
   language-lookup; four marts; balancing-count tests; the S18 plan.
-- **Hour-loop retry at the Cloud Run entry point** (S17 landed pure
-  logic; deploy wire-up waits on cutover).
 - **ADR 0008 Step 4b** — dev `cloud-run-source-deploy` AR repo
   auto-provisions on first `gcloud run jobs deploy --source` to dev
   (first M3 s2 Cloud Run deploy). Import after that lands.
@@ -850,11 +860,14 @@ updated, pyarrow has no JSON dtype).
   deferred past v1 (**S15**).
 - **Author actions carried from S10:** `OPEN_LOOPS.md` CI status checks
   → `protect-main`.
+- **s1 `upload_parquet` docstring nit** — `storage.Client` `with` claim
+  (OPEN_LOOPS, from S20). Docs-only.
 
-**What's next:** `raw_ingest_audit` BQ writer is the natural
-follow-on — S20's adapter pattern directly applies, the table
-exists, and it closes out the M3 audit chain. After that, M4-b or
-D2 are equally good next pickups.
+**What's next:** M3 orchestrator wire-up is the natural follow-on —
+S21 closes the adapter gap that was blocking it. **M4 language-lookup
+sub-item (b)** is equally good and keeps riding the Protocol-first
+seam; **D2** is a smaller pickup that would round out M2's walking
+skeleton.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the

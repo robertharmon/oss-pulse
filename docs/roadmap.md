@@ -202,10 +202,15 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
   count = rows loaded, from load-job statistics. **Pure logic landed in
   PR #83 (Session 12):** `AUDIT_SCHEMA`, `AuditRow`, `build_audit_row`,
   `compute_attempt_number`, `log_outcome`, `AVAILABILITY_FAILURE_MODES`,
-  with 45 unit tests. The BQ load-job wrapper (writes the row, threads
-  `rows_loaded` from load-job statistics) and the `tabledata.list` reader
-  (fetches priors for `compute_attempt_number`) still wait on dev
-  BigQuery, so the `[~]` stays until that follow-up PR lands.
+  with 45 unit tests. **Adapter layer landed in Session 21 PRs #145–#146
+  against real dev BQ:** `AuditBQClient` Protocol + `BigQueryAdapter`
+  methods `fetch_prior_attempts` (`tabledata.list` + Python filter) and
+  `append_audit_row` (`load_table_from_json` WRITE_APPEND), with 13 unit
+  tests and one integration test (`1 passed in 23.89s`). Remaining for
+  this bullet: wiring the adapter into the ingest Cloud Run entrypoint
+  (hour-loop retry → s1 → s2 → audit-append chain with
+  `compute_attempt_number` called on fetched priors), so the `[~]` stays
+  until that orchestrator PR lands.
 - [x] **Red-team round** (ways of working §4). Ran against s1 on
   2026-12-04; 6 attempts, 5 no-break, 1 genuine finding (FM-06
   nested-null not enforced by `validate_batch`). Adversarial tests live
@@ -423,3 +428,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-07 | M5 C5 progressed 7 of 8 subjects (Session 14, PRs #91–#98): datasets, service accounts, secret shells, IAM + WIF, Cloud Run jobs + Scheduler, Artifact Registry + cleanup policy. Terraform now declares 69 Google resources. Remaining C5 subjects: 6b kill-switch Terraform migration and 8 Cloud Logging alert policy + Discord alert-router. |
 | 2026-12-07 | M5 B11-deferred verifier trio (access matrix ↔ Terraform diff, retention / soft-delete / cleanup-policy scanner, dev-dataset-expiration scanner) deferred past v1 and marked `[-]`. The matrix preamble + CODEOWNERS + author-reviews-every-PR cover drift catching at solo-author scale; the verifiers would add infrastructure that catches cases that haven't been happening. Revisit if a second author joins or if drift is observed in practice. |
 | 2026-12-14 | **M3 s2 end-to-end green against dev BQ** (Session 20, PRs #140–#143). `BigQueryAdapter` landed with 12 unit tests + 1 integration test (`1 passed in 10.14s`). Terraform's first `google_bigquery_table` resources — `raw_gharchive_events` + `raw_ingest_audit`, prod + dev. Contract §4.1 `payload` type JSON → STRING (pyarrow has no JSON dtype; `JSON_VALUE` accepts STRING so dbt extraction is prose-only). Red-proof extended to exempt `tests/integration/` (mirrors `tests/adversarial/`). M3 s1+s2 bullet done-criteria WRITE_TRUNCATE and `component` label met; "reload same hour unchanged" and s2 runtime measurement still pending — top-level `[ ]` stays. |
+| 2026-12-14 | **M3 `raw_ingest_audit` adapter layer end-to-end green against dev BQ** (Session 21, PRs #145–#146). New `AuditBQClient` Protocol in `raw_ingest_audit.py`; `BigQueryAdapter` grows `fetch_prior_attempts` (`tabledata.list` + Python filter) and `append_audit_row` (`load_table_from_json`, WRITE_APPEND, schema derived from `AUDIT_SCHEMA` via `_PA_TO_BQ_TYPE` map). 13 unit tests with hand-rolled fakes + 1 integration test (`1 passed in 23.89s` in Cloud Shell). Pattern now applied twice (S20 s2 + S21 audit) — Protocol-first seam from S16 holds. M3 `raw_ingest_audit` bullet's two concrete sub-items (BQ load-job wrapper + priors reader) are done; orchestrator wire-up (hour-loop → s1→s2→audit-append chain) still pending, so `[~]` stays. |
