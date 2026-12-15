@@ -36,12 +36,24 @@ Spec:
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
-from osp_ingest.run_once import RunConfig, RunReport
+from google.cloud import bigquery, storage
+
+from osp_ingest.bq_adapter import BigQueryAdapter
+from osp_ingest.run_once import RunConfig, RunReport, run_once
+from osp_ingest.s1_gharchive_hour_to_gcs_parquet import (
+    IngestResult,
+    Trigger,
+    ingest_hour,
+)
+from osp_ingest.s2_gharchive_gcs_parquet_to_bq_raw import S2Result, load_hour
+
+_VALID_ENVS: frozenset[str] = frozenset({"dev", "prod"})
 
 
 class MissingEnvVarError(RuntimeError):
@@ -73,6 +85,13 @@ class EnvConfig:
     audit_table_fqn: str
 
 
+def _required(env_mapping: Mapping[str, str], name: str) -> str:
+    value = env_mapping.get(name, "")
+    if not value:
+        raise MissingEnvVarError(f"{name} is required but unset or empty")
+    return value
+
+
 def parse_env(env_mapping: Mapping[str, str]) -> EnvConfig:
     """Read env vars into an ``EnvConfig``, applying DECISIONS §4
     defaults for the optional FQNs and bucket.
@@ -84,7 +103,29 @@ def parse_env(env_mapping: Mapping[str, str]) -> EnvConfig:
     Raises ``MissingEnvVarError`` for an unset or empty required var,
     ``InvalidEnvVarError`` for a bad ``OSP_ENV`` value.
     """
-    raise NotImplementedError
+    project_id = _required(env_mapping, "OSP_PROJECT_ID")
+    env = _required(env_mapping, "OSP_ENV")
+    if env not in _VALID_ENVS:
+        raise InvalidEnvVarError(
+            f"OSP_ENV must be one of {sorted(_VALID_ENVS)}, got {env!r}"
+        )
+
+    raw_bucket = env_mapping.get("OSP_RAW_BUCKET") or f"osp-raw-events-{env}"
+    raw_table_fqn = (
+        env_mapping.get("OSP_RAW_TABLE_FQN")
+        or f"{project_id}.osp_raw_{env}.raw_gharchive_events"
+    )
+    audit_table_fqn = (
+        env_mapping.get("OSP_AUDIT_TABLE_FQN")
+        or f"{project_id}.osp_raw_{env}.raw_ingest_audit"
+    )
+    return EnvConfig(
+        project_id=project_id,
+        env=env,
+        raw_bucket=raw_bucket,
+        raw_table_fqn=raw_table_fqn,
+        audit_table_fqn=audit_table_fqn,
+    )
 
 
 def build_run_config(env_config: EnvConfig) -> RunConfig:
@@ -94,7 +135,11 @@ def build_run_config(env_config: EnvConfig) -> RunConfig:
     ``env=<OSP_ENV>``. Lookback stays at the contract-§3.3 default
     of 24 hours.
     """
-    raise NotImplementedError
+    return RunConfig(
+        audit_table_fqn=env_config.audit_table_fqn,
+        labels={"component": "ingest", "env": env_config.env},
+        lookback_hours=24,
+    )
 
 
 def exit_code_for_report(report: RunReport) -> int:
@@ -103,10 +148,13 @@ def exit_code_for_report(report: RunReport) -> int:
     Returns ``0`` when the previous hour's outcome was ``success``
     (the "did I do my hourly job" signal; retry hours don't gate this
     — they're already owed on the next run per contract §3.3). Returns
-    ``1`` otherwise: missing, failed, FM-18 pipeline crash, or an
-    ``append_audit_row`` exception whose outcome is ``None``.
+    ``1`` otherwise: missing, failed, FM-18 pipeline crash (audit_row
+    is None per contract §4.6), or any other non-success state.
     """
-    raise NotImplementedError
+    last = report.hours[-1]
+    if last.audit_row is not None and last.audit_row.outcome == "success":
+        return 0
+    return 1
 
 
 def main(
@@ -119,8 +167,59 @@ def main(
     ``env_mapping`` defaults to ``os.environ``; ``now`` defaults to
     ``datetime.now(UTC)``. Both are injectable so the integration test
     can pin them without monkey-patching.
+
+    ``google.cloud.storage.Client`` does not implement the context
+    manager protocol (OPEN_LOOPS note, 2026-12-14) — it's constructed
+    bare and relies on GC to clean up the underlying urllib3 pool.
+    ``google.cloud.bigquery.Client`` is context-managed per DECISIONS §7.
     """
-    raise NotImplementedError
+    env_map = env_mapping if env_mapping is not None else os.environ
+    at = now if now is not None else datetime.now(UTC)
+
+    env_config = parse_env(env_map)
+    run_config = build_run_config(env_config)
+
+    storage_client = storage.Client(project=env_config.project_id)
+    with bigquery.Client(project=env_config.project_id) as bq_client:
+        adapter = BigQueryAdapter(bq_client)
+
+        def ingest_fn(*, hour: str, trigger: Trigger) -> IngestResult:
+            return ingest_hour(
+                hour,
+                gcs_client=storage_client,
+                bucket_name=env_config.raw_bucket,
+                trigger=trigger,
+            )
+
+        def load_fn(*, s1_result: IngestResult) -> S2Result:
+            # Only called when s1_result.outcome == "success", which
+            # pins parquet_rows / gcs_uri to non-None per s1's contract.
+            # Narrow for mypy with a fail-fast raise (DECISIONS §6) in
+            # case run_once's gating ever drifts.
+            if s1_result.parquet_rows is None or s1_result.gcs_uri is None:
+                raise RuntimeError(
+                    "load_fn invoked with a non-success IngestResult: "
+                    f"outcome={s1_result.outcome!r}"
+                )
+            return load_hour(
+                gcs_uri=s1_result.gcs_uri,
+                expected_hour=s1_result.expected_hour,
+                ingest_run_id=s1_result.ingest_run_id,
+                parquet_rows=s1_result.parquet_rows,
+                raw_table_fqn=env_config.raw_table_fqn,
+                bq_client=adapter,
+                now=datetime.now(UTC),
+            )
+
+        report = run_once(
+            now=at,
+            config=run_config,
+            ingest_fn=ingest_fn,
+            load_fn=load_fn,
+            audit_client=adapter,
+        )
+
+    return exit_code_for_report(report)
 
 
 if __name__ == "__main__":  # pragma: no cover — invoked by `python -m osp_ingest`
