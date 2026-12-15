@@ -150,7 +150,7 @@ Overrides exist so the (not-yet-written) integration test can target throwaway t
 
 ```python
 def exit_code_for_report(report: RunReport) -> int:
-    last = report.hours[-1]      # always the previous_hour
+    last = report.hours[-1]  # always the previous_hour
     if last.audit_row is not None and last.audit_row.outcome == "success":
         return 0
     return 1
