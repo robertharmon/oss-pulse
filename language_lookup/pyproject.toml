@@ -8,6 +8,12 @@ dependencies = [
     # repo_primary_language table. REQUIRED columns map to
     # ``nullable=False`` so a load job rejects a bad row (DECISIONS §6).
     "pyarrow>=18.0,<19.0",
+    # BigQuery client for the four cache operations (ADR 0006 §4):
+    # SELECT DISTINCT fct_events with a literal-interpolated cutoff
+    # (ADR 0006 §3), load_table_from_json into staging, CREATE OR
+    # REPLACE AS SELECT swap, DROP staging. Caller owns the
+    # ``bigquery.Client`` lifetime via ``with`` (DECISIONS §7).
+    "google-cloud-bigquery>=3.25,<4.0",
 ]
 
 [build-system]

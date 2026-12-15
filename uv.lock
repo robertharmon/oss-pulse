@@ -1397,11 +1397,15 @@ name = "osp-language"
 version = "0.0.0"
 source = { editable = "language_lookup" }
 dependencies = [
+    { name = "google-cloud-bigquery" },
     { name = "pyarrow" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pyarrow", specifier = ">=18.0,<19.0" }]
+requires-dist = [
+    { name = "google-cloud-bigquery", specifier = ">=3.25,<4.0" },
+    { name = "pyarrow", specifier = ">=18.0,<19.0" },
+]
 
 [[package]]
 name = "oss-pulse"
