@@ -47,6 +47,20 @@ Status markers:
   `run_config.labels` in. Needs tests in s2's unit suite and the
   spec-reconstructor's output check.
 
+- [ ] **Language-lookup orchestrator doesn't drop staging at start;
+  partial staging from a prior crash → duplicate rows after swap.**
+  Surfaced in PR #157's review (2026-12-15). `run_language_once` runs
+  `load_cache_rows` (WRITE_APPEND) → `swap_staging_to_cache` →
+  `drop_table` in sequence. If a prior weekly run crashed between
+  `load_cache_rows` and `drop_table`, next run's WRITE_APPEND appends
+  the merged set to the stale staging table, then `CREATE OR REPLACE
+  TABLE … AS SELECT * FROM __staging` ships duplicates to the cache
+  — breaking `data_contract.md` §5.7's "one row per `repo_id`" grain.
+  Narrow risk (weekly job, specific crash window) but real. Fix: add
+  a `bq_client.drop_table(staging_fqn, ...)` call at the start of
+  `run_language_once`, with a matching test extension; or switch
+  `bq_io.load_cache_rows` to WRITE_TRUNCATE. Resolve before cutover.
+
 - [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
   gymnastics when a signature-widening touches both a non-test file and
   its tests in different commits.** Surfaced in PR #153 (M4 b bq_io

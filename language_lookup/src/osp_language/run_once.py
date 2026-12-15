@@ -173,9 +173,15 @@ def run_language_once(
     """Run one weekly language-lookup execution. See module docstring.
 
     Returns a ``RunReport``; raises only on contract violations in the
-    inputs (e.g., ``cutoff_days`` negative). Per-repo GitHub failures
-    are caught and surfaced through ``repos_skipped`` in the report
-    (they don't propagate).
+    inputs (e.g., ``cutoff_days`` negative). Per-repo *HTTP-level*
+    failures — 403, 429, 5xx, any status outside ``_CACHEABLE_STATUSES``
+    — are tolerated and counted in ``repos_skipped``; the existing
+    cache row (if any) carries forward via the merge. Lower-level
+    exceptions from ``github_fetcher.fetch_repo`` (connection reset,
+    DNS failure, SDK-raised errors) are **not** caught here and
+    propagate per DECISIONS §6 fail-fast; the real HTTP ``GitHubFetcher``
+    (PR 3) is the layer that decides what counts as retryable at the
+    transport level.
     """
     if config.cutoff_days < 0:
         raise ValueError(f"cutoff_days must be >= 0, got {config.cutoff_days}")
