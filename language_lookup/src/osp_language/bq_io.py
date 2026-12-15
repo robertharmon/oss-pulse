@@ -60,7 +60,7 @@ _PA_TO_BQ_TYPE: dict[str, str] = {
 
 
 class LanguageCacheBQClient(Protocol):
-    """The four BigQuery operations the weekly orchestrator needs.
+    """The five BigQuery operations the weekly orchestrator needs.
 
     Declared here beside the real adapter so the (future) orchestrator
     PR imports one symbol. Satisfied structurally by the
@@ -69,7 +69,9 @@ class LanguageCacheBQClient(Protocol):
     (S21).
 
     Every method takes ``labels: dict[str, str]`` for cost attribution
-    (cost_model §10).
+    (cost_model §10). Query jobs and load jobs carry them; the free
+    ``tabledata.list`` reads in ``fetch_existing_cache`` don't bill
+    but still accept the kwarg for API symmetry.
     """
 
     def fetch_repo_set_since(
@@ -79,6 +81,27 @@ class LanguageCacheBQClient(Protocol):
         ``event_hour >= cutoff``. One query job with the cutoff
         interpolated as a literal ``TIMESTAMP('<iso>')`` per
         ADR 0006 §3.
+        """
+        ...
+
+    def fetch_existing_cache(
+        self, *, cache_fqn: str, labels: dict[str, str]
+    ) -> list[CacheRow]:
+        """Return every row of ``cache_fqn`` as a list of ``CacheRow``.
+
+        Reads via ``tabledata.list`` (free, same pattern as the audit
+        adapter's ``fetch_prior_attempts``). The cache is small by
+        design — tens of thousands of rows at worst (ADR 0006 §3 note
+        on volume) — so the full-table read fits one API call budget.
+
+        Caller converts to ``dict[int, CacheRow]`` for ``prioritize``;
+        the adapter stays list-shaped because the ``tabledata.list``
+        response is naturally ordered-and-unkeyed.
+
+        Returns an empty list when the table is empty or doesn't exist
+        yet — the orchestrator treats "no cache" the same as "every
+        repo is bucket (a) new", so the first run after cutover doesn't
+        need a bootstrap step.
         """
         ...
 
@@ -151,6 +174,11 @@ class BigQueryAdapter:
 
     def __init__(self, client: bigquery.Client) -> None:
         self._client = client
+
+    def fetch_existing_cache(
+        self, *, cache_fqn: str, labels: dict[str, str]
+    ) -> list[CacheRow]:
+        raise NotImplementedError
 
     def fetch_repo_set_since(
         self, *, source_fqn: str, cutoff: datetime, labels: dict[str, str]
