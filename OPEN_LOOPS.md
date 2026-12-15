@@ -47,6 +47,25 @@ Status markers:
   `run_config.labels` in. Needs tests in s2's unit suite and the
   spec-reconstructor's output check.
 
+- [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
+  gymnastics when a signature-widening touches both a non-test file and
+  its tests in different commits.** Surfaced in PR #153 (M4 b bq_io
+  adapter, 2026-12-15). Scenario: `drop_table`'s signature widened to
+  accept `labels`; tests updated to call with `labels`. Splitting this
+  into a test-only + impl-only pair (required by `commit-paths`) hits
+  a deadlock — pre-commit stashes the unstaged side, then strict
+  mypy's `warn_unused_ignores` (or `call-arg`, depending on ordering)
+  fires on the half-updated view. The PR landed by rewriting history
+  so stubs included the final signatures from the start, but the
+  underlying hook behavior remains.
+
+  Fix candidates: (a) run mypy outside pre-commit (make it a CI-only
+  check); (b) configure the hook to not stash unstaged changes
+  (`verify_only_staged_files: false` or equivalent); (c) accept
+  `--no-verify` as the documented escape for signature-widening
+  splits. (a) or (b) preferred; both preserve the dev-loop signal
+  without the deadlock.
+
 ## Things to double-check once CI exists (B6 landed 2026-11-18; author action)
 
 - [ ] **Add CI status checks to the `protect-main` ruleset** — the
