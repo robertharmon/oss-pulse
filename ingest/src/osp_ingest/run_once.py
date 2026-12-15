@@ -46,13 +46,24 @@ Spec:
 
 from __future__ import annotations
 
+import logging
+import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from osp_ingest.raw_ingest_audit import AuditBQClient, AuditRow
+from osp_ingest.chain import assemble_audit_row
+from osp_ingest.hour_loop import hours_to_retry, previous_hour
+from osp_ingest.raw_ingest_audit import (
+    AuditBQClient,
+    AuditRow,
+    compute_attempt_number,
+    log_outcome,
+)
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import IngestResult, Trigger
 from osp_ingest.s2_gharchive_gcs_parquet_to_bq_raw import S2Result
+
+_log = logging.getLogger(__name__)
 
 
 class IngestFn(Protocol):
@@ -153,7 +164,138 @@ def run_once(
     inputs (e.g., ``lookback_hours`` negative). Per-hour failures are
     caught and surfaced through ``HourOutcome``.
     """
-    raise NotImplementedError
+    if config.lookback_hours < 0:
+        raise ValueError(f"lookback_hours must be >= 0, got {config.lookback_hours}")
+
+    started_at = now
+    prev_hour = previous_hour(now)
+
+    # Fetch priors per candidate hour. Pattern: one `tabledata.list` call
+    # per hour (free, data_contract §4.5). Keeps `AuditBQClient` narrow;
+    # the audit table is tiny (~730 rows/month, tables.tf) so N calls is
+    # negligible vs a window method. See test_run_once test 11.
+    candidate_hours: list[datetime] = []
+    cursor = prev_hour - timedelta(hours=config.lookback_hours)
+    while cursor < prev_hour:
+        candidate_hours.append(cursor)
+        cursor += timedelta(hours=1)
+
+    priors_by_hour: dict[datetime, list[AuditRow]] = {}
+    for h in [*candidate_hours, prev_hour]:
+        priors_by_hour[h] = audit_client.fetch_prior_attempts(
+            table_fqn=config.audit_table_fqn, event_hour=h
+        )
+
+    all_window_priors = [row for h in candidate_hours for row in priors_by_hour[h]]
+    retry_hours = hours_to_retry(
+        now=now,
+        audit_rows=all_window_priors,
+        lookback_hours=config.lookback_hours,
+    )
+
+    ordered: list[datetime] = [*retry_hours, prev_hour]
+    outcomes: list[HourOutcome] = [
+        _attempt_hour(
+            event_hour=h,
+            priors=priors_by_hour.get(h, []),
+            config=config,
+            ingest_fn=ingest_fn,
+            load_fn=load_fn,
+            audit_client=audit_client,
+        )
+        for h in ordered
+    ]
+
+    return RunReport(
+        started_at=started_at,
+        finished_at=datetime.now(UTC),
+        previous_hour=prev_hour,
+        hours=outcomes,
+    )
+
+
+def _attempt_hour(
+    *,
+    event_hour: datetime,
+    priors: list[AuditRow],
+    config: RunConfig,
+    ingest_fn: IngestFn,
+    load_fn: LoadFn,
+    audit_client: AuditBQClient,
+) -> HourOutcome:
+    """One hour's attempt. Catches unexpected exceptions and reports them
+    as FM-18 (RUNBOOK §3.4); the audit append is attempted either way.
+    """
+    hour_str = event_hour.strftime("%Y-%m-%d-%H")
+    trigger: Trigger = "schedule"
+
+    audit_row: AuditRow | None = None
+    exc_msg: str | None = None
+
+    try:
+        s1_result = ingest_fn(hour=hour_str, trigger=trigger)
+        s2_result: S2Result | None = None
+        if s1_result.outcome == "success":
+            s2_result = load_fn(s1_result=s1_result)
+        audit_row = assemble_audit_row(s1_result, s2_result, prior_attempts=priors)
+    except Exception as exc:
+        exc_msg = f"pipeline crash: {exc!r}"
+        audit_row = _fm18_audit_row(
+            event_hour=event_hour,
+            trigger=trigger,
+            priors=priors,
+            error_message=str(exc),
+        )
+
+    try:
+        audit_client.append_audit_row(
+            table_fqn=config.audit_table_fqn,
+            row=audit_row,
+            labels=config.labels,
+        )
+    except Exception as exc:
+        append_msg = f"append_audit_row raised: {exc!r}"
+        exc_msg = f"{exc_msg}; {append_msg}" if exc_msg else append_msg
+
+    log_outcome(audit_row, _log)
+
+    return HourOutcome(
+        event_hour=event_hour,
+        trigger=trigger,
+        audit_row=audit_row,
+        exception_message=exc_msg,
+    )
+
+
+def _fm18_audit_row(
+    *,
+    event_hour: datetime,
+    trigger: Trigger,
+    priors: list[AuditRow],
+    error_message: str,
+) -> AuditRow:
+    """Synthesize an FM-18 audit row when the pipeline crashed before
+    s1 could produce an ``IngestResult`` (RUNBOOK §3.4).
+    """
+    attempt_at = datetime.now(UTC)
+    return AuditRow(
+        ingest_run_id=str(uuid.uuid4()),
+        event_hour=event_hour,
+        trigger=trigger,
+        attempt_number=compute_attempt_number(priors, trigger=trigger),
+        started_at=attempt_at,
+        finished_at=attempt_at,
+        outcome="failed",
+        failure_mode="FM-18",
+        http_status=None,
+        bytes_downloaded=None,
+        lines_read=None,
+        parquet_rows=None,
+        rows_loaded=None,
+        gcs_uri=None,
+        bq_load_job_id=None,
+        error_message=error_message,
+    )
 
 
 __all__ = [
