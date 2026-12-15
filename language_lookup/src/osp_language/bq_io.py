@@ -165,6 +165,20 @@ def _cache_row_to_json(row: CacheRow) -> dict[str, Any]:
     }
 
 
+def _bq_row_to_cache_row(row: Any) -> CacheRow:
+    """Build a ``CacheRow`` from a ``bigquery.Row``-like mapping, the
+    read-side counterpart to ``_cache_row_to_json``. Mirrors
+    ``_bq_row_to_audit_row`` in ``ingest/.../bq_adapter.py``.
+    """
+    return CacheRow(
+        repo_id=row["repo_id"],
+        primary_language=row["primary_language"],
+        fetched_at=row["fetched_at"],
+        http_status=row["http_status"],
+        not_found=row["not_found"],
+    )
+
+
 class BigQueryAdapter:
     """Concrete ``LanguageCacheBQClient`` backed by ``google.cloud.bigquery``.
 
@@ -178,7 +192,12 @@ class BigQueryAdapter:
     def fetch_existing_cache(
         self, *, cache_fqn: str, labels: dict[str, str]
     ) -> list[CacheRow]:
-        raise NotImplementedError
+        # `list_rows` (tabledata.list) is free per data_contract §4.5's
+        # audit-table pattern. Cache is tiny by ADR 0006 §3 volume note,
+        # so reading the whole table is fine. labels unused here —
+        # tabledata.list doesn't bill — but accepted for API symmetry
+        # with the billable siblings (see Protocol docstring).
+        return [_bq_row_to_cache_row(row) for row in self._client.list_rows(cache_fqn)]
 
     def fetch_repo_set_since(
         self, *, source_fqn: str, cutoff: datetime, labels: dict[str, str]
