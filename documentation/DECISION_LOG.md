@@ -1,6 +1,6 @@
 # Decision Log
 
-> **22 sessions**, most recent 2026-12-15. A session-indexed history of
+> **23 sessions**, most recent 2026-12-15. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -31,6 +31,7 @@
 | 20 | 2026-12-14 | [s2 BQ Adapter Cohort: Adapter, Tables, Payload Fix, Integration Test](Session20_20261214_s2_bq_adapter_cohort.md) | Data Ingestion / Infrastructure & Cloud / Foundation & Governance |
 | 21 | 2026-12-14 | [AuditBQClient Adapter and Integration Test](Session21_20261214_audit_bq_writer.md) | Data Ingestion |
 | 22 | 2026-12-15 | [M3 Orchestrator Wire-Up (`run_once` + `__main__`)](Session22_20261215_m3_orchestrator_wireup.md) | Data Ingestion |
+| 23 | 2026-12-15 | [M3 Closeout, M4 (b) End-to-End, Two Process Learnings](Session23_20261215_m3_closeout_m4_bq_io.md) | Data Ingestion / Analytics & Modeling |
 
 ---
 
@@ -739,6 +740,39 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   from `[~]` to `[x]`** — M3 code-complete; deploy wire-up waits on
   cutover.
 
+- **S23** `M4 (b) end-to-end against dev BQ` — How does the weekly
+  language-lookup job talk to BigQuery, and what pattern lands the
+  four ADR 0006 §4 operations?
+  Two PRs. **#153** `osp_language.bq_io` — new module declaring
+  `LanguageCacheBQClient` Protocol + `BigQueryAdapter` with four
+  methods: `fetch_repo_set_since` (literal-interpolated cutoff per
+  ADR 0006 §3), `load_cache_rows` (`load_table_from_json`
+  WRITE_APPEND), `swap_staging_to_cache` (one atomic
+  `CREATE OR REPLACE TABLE … AS SELECT` DDL), `drop_table`
+  (idempotent). Every method takes `labels: dict[str, str]` and
+  threads them per cost_model §10. 20 unit tests with hand-rolled
+  `FakeBQSDKClient` / `FakeQueryJob` / `FakeLoadJob` fakes.
+  `google-cloud-bigquery>=3.25,<4.0` added to the `language_lookup`
+  workspace member. **PR landed via force-push** after a first
+  attempt (six commits) failed CI red-proof: the stubs had a narrow
+  `drop_table(table_fqn)` signature, but a reviewer-finding
+  re-derivation added `labels` to the kwarg surface, causing tests
+  to fail red-proof with TypeError (not one of the accepted red
+  prefixes). Attempt 2 reset to `build/agentic` and rebuilt as three
+  clean commits with final signatures in the stubs; local
+  `check_red_proof` showed 20/20 proven red; CI green. Lesson
+  captured in §8.1 of the session doc. **#155** post-impl dev-BQ
+  integration test: one round-trip test creating three throwaway
+  tables (`fct_events_it_<suffix>`, `repo_primary_language_it_<suffix>_target`,
+  `..._staging`) with inline schemas (M4 marts haven't landed `fct_events`
+  yet), seeds 3 in-window + 2 out-of-window rows, exercises all four
+  methods in order, asserts field-by-field round-trip including
+  `fetched_at`, `pytest.raises(NotFound)` on the dropped staging.
+  Author ran in Cloud Shell, merged clean. **Pattern applied for the
+  fourth time** (S20 s2, S21 audit, S22 orchestrator, S23 language
+  bq_io): Protocol-first seam, pure-logic PR with fakes, real adapter
+  as a thin wrapper, integration test in a separate PR.
+
 ## Subsystem: Analytics & Modeling
 
 dbt staging / intermediate / marts, data quality tests, lineage, grain
@@ -894,17 +928,22 @@ on cutover.
   (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
   bucket at cutover.
 
-**What's open (post-S22 / post-PR #151):**
+**What's open (post-S23):**
 - **M3 deploy wire-up** — first `gcloud run jobs deploy --source` for
   the ingest job; confirms the Cloud Run container `command` (buildpack
   default or explicit `python -m osp_ingest`) and updates
   `terraform/cloud_run_jobs.tf` if needed. Waits on cutover.
-- **M4 language-lookup sub-item (b)** — BQ swap integration (load jobs
-  to staging, `CREATE OR REPLACE` swap). Dev BigQuery available; same
-  Protocol-first seam as S20/S21/S22.
+- **M4 language-lookup orchestrator** — the weekly-run composer that
+  threads `fetch_repo_set_since` → iterate with `github_api` pacing →
+  `load_cache_rows` → swap → drop → `__main__`. Analog of M3's
+  `run_once` + `__main__`; probably two PRs following the proven
+  split. Unblocked by S23's adapter (**#153**).
+- **M4 language-lookup sub-item (c)** — Terraform for the Cloud Run
+  job, Scheduler job, `osp-language-prod` SA, grants, cache table,
+  `osp_github_token` secret shell. Waits on M5's Terraform work.
 - **D2** — hello-world dbt model's real CI run. Dev BigQuery available.
-- **M4 marts, reconciliation, red-team round** — ADR 0006 path for
-  language-lookup; four marts; balancing-count tests; the S18 plan.
+- **M4 marts, reconciliation, red-team round** — four marts;
+  balancing-count tests; the S18 plan.
 - **ADR 0008 Step 4b** — dev `cloud-run-source-deploy` AR repo
   auto-provisions on first `gcloud run jobs deploy --source` to dev
   (first M3 s2 Cloud Run deploy). Import after that lands.
@@ -921,12 +960,14 @@ on cutover.
 - **`s2.load_hour` labels widening** — grow the signature to accept
   run-level labels so `cost_model.md` §10 attribution works for the
   raw load job (OPEN_LOOPS, from S22).
+- **Pre-commit mypy stash deadlock** — hook behavior that forces
+  signature-widening gymnastics (OPEN_LOOPS, from S23).
 
-**What's next:** M3 is code-complete; **M4 language-lookup sub-item
-(b)** keeps riding the Protocol-first seam proven across S20/S21/S22
-and is the natural next ingest-adjacent surface. **D2** is a smaller
-pickup that would round out M2's walking skeleton. M3 marts and the
-language-lookup Cloud Run deploy wait on cutover.
+**What's next:** M3 is fully `[x]`; M4 (b) is `[x]`. The **M4
+language-lookup orchestrator** is the natural next session's work —
+four Protocol-first-seam applications prove the pattern, and the
+orchestrator is a direct analog of M3's `run_once` + `__main__`. **D2**
+and the M4 marts chain remain parallel options.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
