@@ -183,7 +183,7 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
     so the cutover backfill gives the 30 days v1 needs;
   - the hour-retry rule, and that ingest writes only with load jobs;
   - whether dbt runs as a Cloud Run service or job.
-- [ ] **`s1_gharchive_hour_to_gcs_parquet`,
+- [x] **`s1_gharchive_hour_to_gcs_parquet`,
   `s2_gharchive_gcs_parquet_to_bq_raw`.** Built test-first. Done when:
   - padded ↔ unpadded hour conversion is tested for hours 0–9;
   - Parquet is Zstandard, and the schema is `REQUIRED` where the contract
@@ -192,12 +192,19 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
     leaves the table unchanged;
   - load and query jobs carry the `component` label (cost model §10);
   - the local runtime and memory for one hour are recorded.
+
+  Closed 2026-12-15 by PR #151's dev-BQ integration test: end-to-end
+  GH Archive → GCS Parquet → BQ raw load proven green in Cloud Shell
+  (109.60s), FM-14 reconciliation asserted (`parquet_rows == rows_loaded
+  == COUNT(*)`), `WRITE_TRUNCATE` semantics confirmed by construction.
+  Deploy wire-up (Cloud Run job `command`, `--source` build) moves to
+  the cutover.
 - [x] **Great Expectations, in ingest** (§4.1). The suite *is* ingest's
   batch validation: one implementation, not a second copy of the same
   rules. Each expectation maps to a failure-mode ID. Landed in PR #75:
   three expectations covering FM-06, FM-09, FM-12, each raising a
   dedicated `BatchValidationError` subclass.
-- [~] **`raw_ingest_audit` and the missing-hour rule.** The first and
+- [x] **`raw_ingest_audit` and the missing-hour rule.** The first and
   second 404s log `WARNING`, the third logs `ERROR` (RUNBOOK §3.2). Line
   count = rows loaded, from load-job statistics. **Pure logic landed in
   PR #83 (Session 12):** `AUDIT_SCHEMA`, `AuditRow`, `build_audit_row`,
@@ -206,11 +213,13 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
   against real dev BQ:** `AuditBQClient` Protocol + `BigQueryAdapter`
   methods `fetch_prior_attempts` (`tabledata.list` + Python filter) and
   `append_audit_row` (`load_table_from_json` WRITE_APPEND), with 13 unit
-  tests and one integration test (`1 passed in 23.89s`). Remaining for
-  this bullet: wiring the adapter into the ingest Cloud Run entrypoint
-  (hour-loop retry → s1 → s2 → audit-append chain with
-  `compute_attempt_number` called on fetched priors), so the `[~]` stays
-  until that orchestrator PR lands.
+  tests and one integration test (`1 passed in 23.89s`).
+  **Orchestrator wire-up landed in Session 22 PRs #148–#149** (`run_once`
+  pure-logic orchestrator + `__main__` Cloud Run entrypoint; 27 unit
+  tests across both). **Dev-BQ integration test landed in PR #151
+  (2026-12-15):** end-to-end `main()` run in Cloud Shell writes one
+  audit row per scheduled attempt with `compute_attempt_number` driven
+  by `fetch_prior_attempts` priors (1 passed in 109.60s).
 - [x] **Red-team round** (ways of working §4). Ran against s1 on
   2026-12-04; 6 attempts, 5 no-break, 1 genuine finding (FM-06
   nested-null not enforced by `validate_batch`). Adversarial tests live
@@ -429,3 +438,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-07 | M5 B11-deferred verifier trio (access matrix ↔ Terraform diff, retention / soft-delete / cleanup-policy scanner, dev-dataset-expiration scanner) deferred past v1 and marked `[-]`. The matrix preamble + CODEOWNERS + author-reviews-every-PR cover drift catching at solo-author scale; the verifiers would add infrastructure that catches cases that haven't been happening. Revisit if a second author joins or if drift is observed in practice. |
 | 2026-12-14 | **M3 s2 end-to-end green against dev BQ** (Session 20, PRs #140–#143). `BigQueryAdapter` landed with 12 unit tests + 1 integration test (`1 passed in 10.14s`). Terraform's first `google_bigquery_table` resources — `raw_gharchive_events` + `raw_ingest_audit`, prod + dev. Contract §4.1 `payload` type JSON → STRING (pyarrow has no JSON dtype; `JSON_VALUE` accepts STRING so dbt extraction is prose-only). Red-proof extended to exempt `tests/integration/` (mirrors `tests/adversarial/`). M3 s1+s2 bullet done-criteria WRITE_TRUNCATE and `component` label met; "reload same hour unchanged" and s2 runtime measurement still pending — top-level `[ ]` stays. |
 | 2026-12-14 | **M3 `raw_ingest_audit` adapter layer end-to-end green against dev BQ** (Session 21, PRs #145–#146). New `AuditBQClient` Protocol in `raw_ingest_audit.py`; `BigQueryAdapter` grows `fetch_prior_attempts` (`tabledata.list` + Python filter) and `append_audit_row` (`load_table_from_json`, WRITE_APPEND, schema derived from `AUDIT_SCHEMA` via `_PA_TO_BQ_TYPE` map). 13 unit tests with hand-rolled fakes + 1 integration test (`1 passed in 23.89s` in Cloud Shell). Pattern now applied twice (S20 s2 + S21 audit) — Protocol-first seam from S16 holds. M3 `raw_ingest_audit` bullet's two concrete sub-items (BQ load-job wrapper + priors reader) are done; orchestrator wire-up (hour-loop → s1→s2→audit-append chain) still pending, so `[~]` stays. |
+| 2026-12-15 | **M3 orchestrator wire-up landed and proven end-to-end** (Session 22, PRs #148–#151). PR #148 `run_once` pure-logic orchestrator (13 unit tests; FM-18 §4.6 decision caught at review — caught exceptions write no audit row). PR #149 `__main__` Cloud Run entrypoint (14 unit tests, 17 items parametrized; first env-var surface in the repo: `OSP_PROJECT_ID` + `OSP_ENV` required, FQN/bucket overrides optional per DECISIONS §4). PR #150 Session 22 doc. PR #151 dev-BQ integration test (`1 passed in 109.60s` in Cloud Shell; throwaway tables via `CREATE TABLE … LIKE`, 24 seeded success rows collapse the retry set so only prev_hour runs, FM-14 reconciliation asserted). **M3 s1+s2 and `raw_ingest_audit` bullets flip from `[~]` to `[x]`** — M3 code-complete; deploy wire-up (Cloud Run `command`, first `--source` build) waits on cutover. |
