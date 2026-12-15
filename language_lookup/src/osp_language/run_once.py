@@ -62,10 +62,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
 from osp_language.bq_io import LanguageCacheBQClient
+from osp_language.cache import CacheRow, build_cache_row, prioritize
+from osp_language.github_api import parse_response
 
 
 class GitHubFetcher(Protocol):
@@ -175,7 +177,74 @@ def run_language_once(
     are caught and surfaced through ``repos_skipped`` in the report
     (they don't propagate).
     """
-    raise NotImplementedError
+    if config.cutoff_days < 0:
+        raise ValueError(f"cutoff_days must be >= 0, got {config.cutoff_days}")
+
+    started_at = now
+    cutoff = now - timedelta(days=config.cutoff_days)
+
+    candidate_set = bq_client.fetch_repo_set_since(
+        source_fqn=config.source_fqn, cutoff=cutoff, labels=config.labels
+    )
+
+    if not candidate_set:
+        # Nothing to fetch, nothing to merge. Skip the staging write +
+        # swap + drop entirely — the existing cache is already correct.
+        return RunReport(
+            outcome="no_candidates",
+            repos_attempted=0,
+            repos_cached=0,
+            repos_skipped=0,
+            merged_row_count=0,
+            started_at=started_at,
+            finished_at=now,
+        )
+
+    existing_rows = bq_client.fetch_existing_cache(
+        cache_fqn=config.cache_fqn, labels=config.labels
+    )
+    cache_snapshot: dict[int, CacheRow] = {row.repo_id: row for row in existing_rows}
+
+    ordered = prioritize(list(candidate_set), cache_snapshot=cache_snapshot, now=now)
+
+    new_rows: dict[int, CacheRow] = {}
+    repos_skipped = 0
+    for repo_id in ordered:
+        status, headers, body = github_fetcher.fetch_repo(repo_id)
+        response = parse_response(status, headers, body)
+        if response.http_status in _CACHEABLE_STATUSES:
+            new_rows[repo_id] = build_cache_row(repo_id, response, fetched_at=now)
+        else:
+            # 403 / 429 / 5xx — ADR 0006 §5 says keep the previous
+            # cache row. cache_snapshot carries it forward via the
+            # merge below; no row gets written for this repo on this
+            # run.
+            repos_skipped += 1
+
+    merged = {**cache_snapshot, **new_rows}
+    merged_rows = list(merged.values())
+
+    bq_client.load_cache_rows(
+        staging_fqn=config.staging_fqn,
+        rows=merged_rows,
+        labels=config.labels,
+    )
+    bq_client.swap_staging_to_cache(
+        target_fqn=config.cache_fqn,
+        staging_fqn=config.staging_fqn,
+        labels=config.labels,
+    )
+    bq_client.drop_table(table_fqn=config.staging_fqn, labels=config.labels)
+
+    return RunReport(
+        outcome="success",
+        repos_attempted=len(ordered),
+        repos_cached=len(new_rows),
+        repos_skipped=repos_skipped,
+        merged_row_count=len(merged_rows),
+        started_at=started_at,
+        finished_at=now,
+    )
 
 
 __all__ = [
