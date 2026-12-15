@@ -18,14 +18,17 @@ Each Cloud Run jobs execution calls ``run_once`` once. It:
       RUNBOOK §3.2.
 3. Returns a ``RunReport`` — one ``HourOutcome`` per attempted hour.
 
-**Per-hour error isolation.** An unexpected exception from any of s1,
-s2, the audit append, or the priors fetch is caught, mapped to FM-18
-(RUNBOOK §3.4 — pipeline crash), logged ERROR, and recorded in the
-report; the loop continues. Rationale: a scheduled run is responsible
-for the *schedule*, not for every hour landing. A single bad hour
-should not swallow the other 24 retries. The Cloud Run job's exit code
-still reflects whether the previous hour landed (the "did I do my
-hourly job" signal); the retry queue carries everything else.
+**Per-hour error isolation.** An unexpected exception from s1, s2, or
+``assemble_audit_row`` is caught, logged ERROR as FM-18
+(data_contract.md §4.6), and recorded in the report *without writing
+an audit row for that hour*. §4.6 defines FM-18 as "the attempt leaves
+no audit row"; writing one would make §3.3's 3-strike retry cap count
+the crash as a scheduled failure and stop auto-retries, contrary to
+§4.6's intent that the next scheduled run picks the hour up again. An
+exception from ``append_audit_row`` is also caught, surfaced in the
+hour's ``exception_message``, and does not stop the loop. Rationale: a
+scheduled run is responsible for the *schedule*, not for every hour
+landing. A single bad hour should not swallow the other 24 retries.
 
 This module is pure w.r.t. its dependencies: every I/O surface arrives
 as a callable or a Protocol so tests can drive the orchestrator with
@@ -38,7 +41,8 @@ follow-up PR as ``main()``.
 Spec:
 - data_contract.md §3.3 (retry rule; availability vs content)
 - data_contract.md §4.5 (``raw_ingest_audit`` grain + columns)
-- RUNBOOK §3.2 (missing-hour log routing) and §3.4 (pipeline crash)
+- data_contract.md §4.6 FM-18 (pipeline crash: no audit row)
+- RUNBOOK §3.2 (missing-hour log routing)
 - ADR 0003 (ingest + build as Cloud Run jobs)
 - roadmap.md M3 (orchestrator bullet — hour-loop retry → s1 → s2 →
   audit-append chain)
@@ -47,19 +51,13 @@ Spec:
 from __future__ import annotations
 
 import logging
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from osp_ingest.chain import assemble_audit_row
 from osp_ingest.hour_loop import hours_to_retry, previous_hour
-from osp_ingest.raw_ingest_audit import (
-    AuditBQClient,
-    AuditRow,
-    compute_attempt_number,
-    log_outcome,
-)
+from osp_ingest.raw_ingest_audit import AuditBQClient, AuditRow, log_outcome
 from osp_ingest.s1_gharchive_hour_to_gcs_parquet import IngestResult, Trigger
 from osp_ingest.s2_gharchive_gcs_parquet_to_bq_raw import S2Result
 
@@ -104,9 +102,6 @@ class RunConfig:
       ``load_fn`` to the raw load job.
     - ``lookback_hours``: size of the retry window
       (data_contract.md §3.3 says 24). Default 24; tests override.
-    - ``hour_format``: the project-standard ``YYYY-MM-DD-HH`` hour
-      string s1 expects. Not yet parameterized — kept here so a future
-      backfill entrypoint can reuse this module.
     """
 
     audit_table_fqn: str
@@ -118,12 +113,15 @@ class RunConfig:
 class HourOutcome:
     """One hour's result in this run's report.
 
-    ``audit_row`` is the row that was appended (or ``None`` when the
-    append itself failed — the report-level ``error_message`` says
-    which failure). ``exception_message`` is set only when the
-    orchestrator caught an unexpected exception (FM-18 territory); for
-    normal success / content-failure / availability-failure outcomes
-    it stays ``None`` and the ``audit_row`` carries the detail.
+    - ``audit_row``: the row that was appended on this attempt, or
+      ``None`` for an FM-18 pipeline crash (data_contract.md §4.6 —
+      "the attempt leaves no audit row"). Still populated when the
+      append itself failed; ``exception_message`` then names which
+      failure.
+    - ``exception_message``: set when the orchestrator caught an
+      unexpected exception (FM-18 territory) or when ``append_audit_row``
+      raised. ``None`` for normal success / content-failure /
+      availability-failure outcomes — the ``audit_row`` carries those.
     """
 
     event_hour: datetime
@@ -223,8 +221,15 @@ def _attempt_hour(
     load_fn: LoadFn,
     audit_client: AuditBQClient,
 ) -> HourOutcome:
-    """One hour's attempt. Catches unexpected exceptions and reports them
-    as FM-18 (RUNBOOK §3.4); the audit append is attempted either way.
+    """One hour's attempt.
+
+    On a caught exception from s1, s2, or ``assemble_audit_row``: no
+    audit row is written (data_contract.md §4.6 FM-18 — the attempt
+    leaves no audit row), the crash is logged ERROR, and the loop
+    continues. On an ``append_audit_row`` failure: the composed row is
+    not persisted but the exception is still surfaced in the outcome;
+    the next scheduled run will see no audit trace for the hour and
+    retry it.
     """
     hour_str = event_hour.strftime("%Y-%m-%d-%H")
     trigger: Trigger = "schedule"
@@ -239,62 +244,38 @@ def _attempt_hour(
             s2_result = load_fn(s1_result=s1_result)
         audit_row = assemble_audit_row(s1_result, s2_result, prior_attempts=priors)
     except Exception as exc:
+        # FM-18: §4.6 says the attempt leaves no audit row. Log ERROR
+        # directly here since `log_outcome` needs an AuditRow we don't
+        # have, and the retry-counter rule in §3.3 only reads rows that
+        # were actually written.
         exc_msg = f"pipeline crash: {exc!r}"
-        audit_row = _fm18_audit_row(
-            event_hour=event_hour,
-            trigger=trigger,
-            priors=priors,
-            error_message=str(exc),
+        _log.error(
+            "ingest failed: FM-18 pipeline crash (%s)",
+            exc_msg,
+            extra={
+                "hour": event_hour,
+                "trigger": trigger,
+                "outcome": "failed",
+                "failure_mode": "FM-18",
+            },
         )
 
-    try:
-        audit_client.append_audit_row(
-            table_fqn=config.audit_table_fqn,
-            row=audit_row,
-            labels=config.labels,
-        )
-    except Exception as exc:
-        append_msg = f"append_audit_row raised: {exc!r}"
-        exc_msg = f"{exc_msg}; {append_msg}" if exc_msg else append_msg
-
-    log_outcome(audit_row, _log)
+    if audit_row is not None:
+        try:
+            audit_client.append_audit_row(
+                table_fqn=config.audit_table_fqn,
+                row=audit_row,
+                labels=config.labels,
+            )
+        except Exception as exc:
+            exc_msg = f"append_audit_row raised: {exc!r}"
+        log_outcome(audit_row, _log)
 
     return HourOutcome(
         event_hour=event_hour,
         trigger=trigger,
         audit_row=audit_row,
         exception_message=exc_msg,
-    )
-
-
-def _fm18_audit_row(
-    *,
-    event_hour: datetime,
-    trigger: Trigger,
-    priors: list[AuditRow],
-    error_message: str,
-) -> AuditRow:
-    """Synthesize an FM-18 audit row when the pipeline crashed before
-    s1 could produce an ``IngestResult`` (RUNBOOK §3.4).
-    """
-    attempt_at = datetime.now(UTC)
-    return AuditRow(
-        ingest_run_id=str(uuid.uuid4()),
-        event_hour=event_hour,
-        trigger=trigger,
-        attempt_number=compute_attempt_number(priors, trigger=trigger),
-        started_at=attempt_at,
-        finished_at=attempt_at,
-        outcome="failed",
-        failure_mode="FM-18",
-        http_status=None,
-        bytes_downloaded=None,
-        lines_read=None,
-        parquet_rows=None,
-        rows_loaded=None,
-        gcs_uri=None,
-        bq_load_job_id=None,
-        error_message=error_message,
     )
 
 
