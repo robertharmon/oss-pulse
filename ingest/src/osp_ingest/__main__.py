@@ -208,7 +208,7 @@ def main(
                 parquet_rows=s1_result.parquet_rows,
                 raw_table_fqn=env_config.raw_table_fqn,
                 bq_client=adapter,
-                now=datetime.now(UTC),
+                now=at,
             )
 
         report = run_once(
