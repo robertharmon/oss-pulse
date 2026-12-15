@@ -469,8 +469,15 @@ def test_missing_hour_log_level_follows_attempt_number(
 def test_ingest_exception_isolated_as_fm18_and_loop_continues() -> None:
     # Two retries owed (_H08 and _H09) + previous hour.
     # ingest_fn raises on _H08; _H09 and _PREV_HOUR succeed.
-    # Expected: HourOutcome[0] for _H08 has exception_message set and
-    # audit_row is FM-18 failed; the next two hours still produce outcomes.
+    #
+    # Per data_contract.md §4.6 (FM-18, "Ingest killed mid-attempt"):
+    # the attempt leaves **no audit row**. So for the crashed hour:
+    # - no audit row is written (retry counter does not advance; the
+    #   next scheduled run will retry the hour under the §3.3 rule);
+    # - the HourOutcome surfaces the exception via ``exception_message``
+    #   and carries ``audit_row is None``.
+    # The loop still continues: _H09 and _PREV_HOUR produce normal
+    # success outcomes.
     priors: dict[datetime, list[AuditRow]] = {
         _H08: [],
         _H09: [],
@@ -494,14 +501,27 @@ def test_ingest_exception_isolated_as_fm18_and_loop_continues() -> None:
     assert bad.event_hour == _H08
     assert bad.exception_message is not None
     assert "boom in s1" in bad.exception_message
-    assert bad.audit_row is not None
-    assert bad.audit_row.outcome == "failed"
-    assert bad.audit_row.failure_mode == "FM-18"
-    # Subsequent hours produced normal outcomes with no exception.
+    # §4.6: the attempt leaves no audit row.
+    assert bad.audit_row is None, (
+        f"FM-18 contract: no audit row for crashed hour; got {bad.audit_row!r}"
+    )
+    # And nothing was appended for _H08 — retry counter does not advance.
+    h08_appends = [c for c in audit.append_calls if c["row"].event_hour == _H08]
+    assert h08_appends == [], (
+        f"FM-18 contract: no append for crashed hour; got {h08_appends!r}"
+    )
+    # Subsequent hours produced normal outcomes with no exception, and
+    # were appended as normal successes.
     assert report.hours[1].exception_message is None
     assert report.hours[1].event_hour == _H09
     assert report.hours[2].exception_message is None
     assert report.hours[2].event_hour == _PREV_HOUR
+    appended_hours = [c["row"].event_hour for c in audit.append_calls]
+    assert _H09 in appended_hours
+    assert _PREV_HOUR in appended_hours
+    for c in audit.append_calls:
+        if c["row"].event_hour in (_H09, _PREV_HOUR):
+            assert c["row"].outcome == "success"
 
 
 def test_append_audit_row_exception_surfaces_and_loop_continues() -> None:
