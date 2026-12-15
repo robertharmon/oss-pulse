@@ -45,7 +45,7 @@ from typing import Any, Protocol
 
 from google.cloud import bigquery
 
-from osp_language.cache import CacheRow
+from osp_language.cache import CACHE_SCHEMA, CacheRow
 
 # pyarrow → BigQuery type string mapping for the ``CACHE_SCHEMA``
 # fields. Narrow on purpose: the cache schema uses only these four
@@ -120,7 +120,12 @@ def _cache_schema_fields() -> list[bigquery.SchemaField]:
     ``osp_language.cache`` — so a contract column change can't drift
     between the two.
     """
-    raise NotImplementedError
+    fields: list[bigquery.SchemaField] = []
+    for pa_field in CACHE_SCHEMA:
+        bq_type = _PA_TO_BQ_TYPE[str(pa_field.type)]
+        mode = "NULLABLE" if pa_field.nullable else "REQUIRED"
+        fields.append(bigquery.SchemaField(pa_field.name, bq_type, mode=mode))
+    return fields
 
 
 def _cache_row_to_json(row: CacheRow) -> dict[str, Any]:
@@ -128,7 +133,13 @@ def _cache_row_to_json(row: CacheRow) -> dict[str, Any]:
     other columns pass through. Matches the audit-adapter's
     ``_audit_row_to_json`` shape in ``ingest/.../bq_adapter.py``.
     """
-    raise NotImplementedError
+    return {
+        "repo_id": row.repo_id,
+        "primary_language": row.primary_language,
+        "fetched_at": row.fetched_at.isoformat(),
+        "http_status": row.http_status,
+        "not_found": row.not_found,
+    }
 
 
 class BigQueryAdapter:
@@ -144,7 +155,19 @@ class BigQueryAdapter:
     def fetch_repo_set_since(
         self, *, source_fqn: str, cutoff: datetime, labels: dict[str, str]
     ) -> set[int]:
-        raise NotImplementedError
+        # Literal-interpolated cutoff per ADR 0006 §3: the cutoff is
+        # computed in Python at job start and embedded as a BQ TIMESTAMP
+        # literal. `cutoff` is internally generated (never user input),
+        # so f-string interpolation carries no injection risk. FQN is
+        # backtick-quoted; same caller-owned convention as the audit
+        # integration test's FQNs.
+        query = (
+            f"SELECT DISTINCT repo_id FROM `{source_fqn}` "  # noqa: S608
+            f"WHERE event_hour >= TIMESTAMP('{cutoff.isoformat()}')"
+        )
+        job_config = bigquery.QueryJobConfig(labels=labels)
+        job = self._client.query(query, job_config=job_config)
+        return {row["repo_id"] for row in job.result()}
 
     def load_cache_rows(
         self,
@@ -153,7 +176,17 @@ class BigQueryAdapter:
         rows: list[CacheRow],
         labels: dict[str, str],
     ) -> None:
-        raise NotImplementedError
+        payload = [_cache_row_to_json(row) for row in rows]
+        job_config = bigquery.LoadJobConfig(
+            source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
+            write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+            schema=_cache_schema_fields(),
+            labels=labels,
+        )
+        job = self._client.load_table_from_json(
+            payload, staging_fqn, job_config=job_config
+        )
+        job.result()
 
     def swap_staging_to_cache(
         self,
@@ -162,10 +195,25 @@ class BigQueryAdapter:
         staging_fqn: str,
         labels: dict[str, str],
     ) -> None:
-        raise NotImplementedError
+        # One DDL bills the 10 MB per-query minimum (ADR 0006 §4).
+        # CREATE OR REPLACE is atomic — readers see either the old or
+        # the new table, never an intermediate state.
+        query = (
+            f"CREATE OR REPLACE TABLE `{target_fqn}` "  # noqa: S608
+            f"AS SELECT * FROM `{staging_fqn}`"
+        )
+        job_config = bigquery.QueryJobConfig(labels=labels)
+        job = self._client.query(query, job_config=job_config)
+        job.result()
 
     def drop_table(self, *, table_fqn: str, labels: dict[str, str]) -> None:
-        raise NotImplementedError
+        # IF EXISTS keeps post-swap cleanup and recovery-from-crash
+        # idempotent — a dropped-already staging table is not an error.
+        # Labels on the query job for cost_model §10 attribution.
+        query = f"DROP TABLE IF EXISTS `{table_fqn}`"
+        job_config = bigquery.QueryJobConfig(labels=labels)
+        job = self._client.query(query, job_config=job_config)
+        job.result()
 
 
 __all__ = [
