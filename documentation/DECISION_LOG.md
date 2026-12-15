@@ -1,6 +1,6 @@
 # Decision Log
 
-> **21 sessions**, most recent 2026-12-14. A session-indexed history of
+> **22 sessions**, most recent 2026-12-15. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -30,6 +30,7 @@
 | 19 | 2026-12-14 | [ADR 0008 Dev-Side Full Execution](Session19_20261214_adr0008_full_execution.md) | Infrastructure & Cloud / Foundation & Governance |
 | 20 | 2026-12-14 | [s2 BQ Adapter Cohort: Adapter, Tables, Payload Fix, Integration Test](Session20_20261214_s2_bq_adapter_cohort.md) | Data Ingestion / Infrastructure & Cloud / Foundation & Governance |
 | 21 | 2026-12-14 | [AuditBQClient Adapter and Integration Test](Session21_20261214_audit_bq_writer.md) | Data Ingestion |
+| 22 | 2026-12-15 | [M3 Orchestrator Wire-Up (`run_once` + `__main__`)](Session22_20261215_m3_orchestrator_wireup.md) | Data Ingestion |
 
 ---
 
@@ -690,6 +691,45 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   the vendor adapter becomes a thin boring wrapper at integration
   time.
 
+- **S22** `M3 orchestrator wire-up code-complete` — How does the
+  scheduled Cloud Run job compose s1 + s2 + audit into one attempt,
+  and what does a FM-18 pipeline crash do to the audit table?
+  Two PRs in order: **#148** `run_once` pure-logic orchestrator —
+  fetch priors per candidate hour via `AuditBQClient.fetch_prior_attempts`,
+  decide retry set via `hour_loop.hours_to_retry`, per-hour run s1 →
+  optional s2 → `assemble_audit_row` → `append_audit_row` → `log_outcome`;
+  13 unit tests with hand-rolled fakes; dependency-injected via
+  `IngestFn` / `LoadFn` Protocols + `AuditBQClient`. **#149** `__main__`
+  entrypoint — first env-var surface in the repo
+  (`OSP_PROJECT_ID`, `OSP_ENV` required; FQN/bucket overrides optional
+  with DECISIONS §4 defaults), `bigquery.Client` in a `with` block,
+  `storage.Client` constructed bare (OPEN_LOOPS 2026-12-14), adapter
+  closures over `s1.ingest_hour` / `s2.load_hour` / `BigQueryAdapter`,
+  exit code gates on the previous hour's outcome only (retry-hour
+  failures are owed again on the next run, not exit-code failures);
+  14 unit tests (17 items parametrized). **Decision caught at
+  review:** initial `run_once` impl synthesized a `failure_mode="FM-18"`
+  audit row on caught exceptions; reviewer flagged this as a direct
+  contradiction of `data_contract.md` §4.6 ("the attempt leaves no
+  audit row") — writing one would make §3.3's 3-strike retry cap
+  count the crash as a scheduled failure, dropping the hour from the
+  retry set after three successive crashes when §4.6 intends
+  indefinite retry. Robert chose the as-written reading: no audit row
+  on caught exception; log ERROR with structured FM-18 label; next
+  scheduled run sees no trace and re-owes the hour. Test-writer
+  re-derived the exception-isolation test from §4.6; one impl fix
+  commit. **One new OPEN_LOOPS entry** this session: grow
+  `s2.load_hour`'s signature to accept run-level labels so
+  `cost_model.md` §10 attribution covers the raw load job too (`RunConfig.labels`
+  currently flow only to the audit load job). Reviewer also caught
+  that `main()`'s `load_fn` was calling `datetime.now(UTC)` instead of
+  the injected `at`, defeating `main(now=...)`'s test seam; threaded
+  through in `9ce3e4e`. 252 ingest tests, 588 repo-wide tests green
+  at tip of each PR. **Pattern applied for the third time** (S20 s2,
+  S21 audit, S22 orchestrator): Protocol-first seam, pure-logic PR
+  with fakes, real adapter as a thin wrapper, integration test in a
+  separate PR.
+
 ## Subsystem: Analytics & Modeling
 
 dbt staging / intermediate / marts, data quality tests, lineage, grain
@@ -826,7 +866,13 @@ audit adapter end-to-end against dev BQ**: `AuditBQClient` Protocol
 and two methods on `BigQueryAdapter` (fetch_prior_attempts via
 `tabledata.list`, append_audit_row via `load_table_from_json`
 WRITE_APPEND), 13 unit tests + 1 integration test green (23.89s in
-Cloud Shell).
+Cloud Shell). **S22 wired the orchestrator end-to-end**: PR #148
+`run_once` pure-logic orchestrator (hour-loop retry → s1 → s2 →
+audit append), PR #149 `__main__` Cloud Run entrypoint (first
+env-var surface in the repo). FM-18 decision locked at review:
+caught exceptions write no audit row (data_contract.md §4.6). Only
+the dev-BQ integration test (PR 3) remains before M3's `s1+s2` and
+`raw_ingest_audit` bullets flip from `[~]` to `[x]`.
 - `main` still at `baseline-pre-agentic`.
 - `build/agentic` is the active branch. Dev project
   `oss-pulse-dev-2026` now fully Terraform-managed (every S09
@@ -836,16 +882,18 @@ Cloud Shell).
   (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
   bucket at cutover.
 
-**What's open (post-S21):**
-- **M3 orchestrator wire-up** — chain `s1 → s2 → append_audit_row`
-  into one attempt, with `compute_attempt_number` called against
-  `fetch_prior_attempts` priors. S17 landed hour-loop retry pure
-  logic; S21 landed the audit adapter; this is the glue that calls
-  both from the ingest Cloud Run entrypoint. Deploy wire-up waits on
-  cutover.
+**What's open (post-S22):**
+- **M3 `main()` dev-BQ integration test (PR 3)** — end-to-end run of
+  `python -m osp_ingest` against throwaway dev tables with a seeded
+  audit history, a pinned `now` on a known-good past GH Archive hour,
+  and asserts on exit 0 + the raw and audit rows written. Matches the
+  S20/S21 code-then-integration split; author runs in Cloud Shell.
+  Flips the M3 `s1+s2` and `raw_ingest_audit` bullets to `[x]`.
+  Deploy wire-up (first `gcloud run jobs deploy --source`; Terraform
+  container `command` confirmation) waits on cutover.
 - **M4 language-lookup sub-item (b)** — BQ swap integration (load jobs
   to staging, `CREATE OR REPLACE` swap). Dev BigQuery available; same
-  Protocol-first seam as S20/S21.
+  Protocol-first seam as S20/S21/S22.
 - **D2** — hello-world dbt model's real CI run. Dev BigQuery available.
 - **M4 marts, reconciliation, red-team round** — ADR 0006 path for
   language-lookup; four marts; balancing-count tests; the S18 plan.
@@ -862,12 +910,15 @@ Cloud Shell).
   → `protect-main`.
 - **s1 `upload_parquet` docstring nit** — `storage.Client` `with` claim
   (OPEN_LOOPS, from S20). Docs-only.
+- **`s2.load_hour` labels widening** — grow the signature to accept
+  run-level labels so `cost_model.md` §10 attribution works for the
+  raw load job (OPEN_LOOPS, from S22).
 
-**What's next:** M3 orchestrator wire-up is the natural follow-on —
-S21 closes the adapter gap that was blocking it. **M4 language-lookup
-sub-item (b)** is equally good and keeps riding the Protocol-first
-seam; **D2** is a smaller pickup that would round out M2's walking
-skeleton.
+**What's next:** M3's PR 3 integration test is the direct follow-on —
+it flips the M3 `s1+s2` and `raw_ingest_audit` bullets to `[x]`.
+**M4 language-lookup sub-item (b)** is equally good and keeps riding
+the Protocol-first seam; **D2** is a smaller pickup that would round
+out M2's walking skeleton.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
