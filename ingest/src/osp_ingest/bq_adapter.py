@@ -24,11 +24,87 @@ the client.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from google.cloud import bigquery
 
-from osp_ingest.raw_ingest_audit import AuditRow
+from osp_ingest.raw_ingest_audit import AUDIT_SCHEMA, AuditRow
 from osp_ingest.s2_gharchive_gcs_parquet_to_bq_raw import LoadJobOutcome
+
+# pyarrow → BigQuery type string mapping for the AUDIT_SCHEMA fields.
+# Narrow on purpose: the audit schema uses only these three types
+# (data_contract §4.5); a new pyarrow type here means a new contract
+# column and belongs in the same PR.
+_PA_TO_BQ_TYPE: dict[str, str] = {
+    "string": "STRING",
+    "int64": "INTEGER",
+    "timestamp[us, tz=UTC]": "TIMESTAMP",
+}
+
+
+def _audit_schema_fields() -> list[bigquery.SchemaField]:
+    """Build the BigQuery schema the audit load job needs from
+    ``AUDIT_SCHEMA``. One source of truth — the pyarrow schema in
+    ``raw_ingest_audit`` — so a contract column change can't drift
+    between the two.
+    """
+    fields = []
+    for field in AUDIT_SCHEMA:
+        bq_type = _PA_TO_BQ_TYPE[str(field.type)]
+        mode = "NULLABLE" if field.nullable else "REQUIRED"
+        fields.append(bigquery.SchemaField(field.name, bq_type, mode=mode))
+    return fields
+
+
+def _audit_row_to_json(row: AuditRow) -> dict[str, Any]:
+    """Shape an ``AuditRow`` as a JSON-serialisable dict for
+    ``load_table_from_json``. TIMESTAMP columns become ISO-8601 strings
+    (``AUDIT_SCHEMA`` uses microsecond-precision UTC; ``isoformat``
+    preserves both).
+    """
+    return {
+        "ingest_run_id": row.ingest_run_id,
+        "event_hour": row.event_hour.isoformat(),
+        "trigger": row.trigger,
+        "attempt_number": row.attempt_number,
+        "started_at": row.started_at.isoformat(),
+        "finished_at": row.finished_at.isoformat(),
+        "outcome": row.outcome,
+        "failure_mode": row.failure_mode,
+        "http_status": row.http_status,
+        "bytes_downloaded": row.bytes_downloaded,
+        "lines_read": row.lines_read,
+        "parquet_rows": row.parquet_rows,
+        "rows_loaded": row.rows_loaded,
+        "gcs_uri": row.gcs_uri,
+        "bq_load_job_id": row.bq_load_job_id,
+        "error_message": row.error_message,
+    }
+
+
+def _bq_row_to_audit_row(row: Any) -> AuditRow:
+    """Convert a ``bigquery.Row`` (mapping-access) into an ``AuditRow``.
+    Timestamps come back as tz-aware ``datetime``; other columns are
+    plain scalars or ``None``.
+    """
+    return AuditRow(
+        ingest_run_id=row["ingest_run_id"],
+        event_hour=row["event_hour"],
+        trigger=row["trigger"],
+        attempt_number=row["attempt_number"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        outcome=row["outcome"],
+        failure_mode=row["failure_mode"],
+        http_status=row["http_status"],
+        bytes_downloaded=row["bytes_downloaded"],
+        lines_read=row["lines_read"],
+        parquet_rows=row["parquet_rows"],
+        rows_loaded=row["rows_loaded"],
+        gcs_uri=row["gcs_uri"],
+        bq_load_job_id=row["bq_load_job_id"],
+        error_message=row["error_message"],
+    )
 
 
 class BigQueryAdapter:
@@ -103,7 +179,11 @@ class BigQueryAdapter:
         small (``tables.tf`` ``raw_ingest_audit`` comment), so iterating
         and filtering in Python is cheap and stays free.
         """
-        raise NotImplementedError
+        return [
+            _bq_row_to_audit_row(row)
+            for row in self._client.list_rows(table_fqn)
+            if row["event_hour"] == event_hour
+        ]
 
     def append_audit_row(
         self, *, table_fqn: str, row: AuditRow, labels: dict[str, str]
@@ -115,7 +195,18 @@ class BigQueryAdapter:
         carries ``component`` per cost_model §10. ``job.result()``
         blocks so a load failure raises (DECISIONS §6).
         """
-        raise NotImplementedError
+        job_config = bigquery.LoadJobConfig(
+            source_format=bigquery.SourceFormat.NEWLINE_DELIMITED_JSON,
+            write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+            schema=_audit_schema_fields(),
+            labels=labels,
+        )
+        job = self._client.load_table_from_json(
+            [_audit_row_to_json(row)],
+            table_fqn,
+            job_config=job_config,
+        )
+        job.result()
 
 
 __all__ = ["BigQueryAdapter"]
