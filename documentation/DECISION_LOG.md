@@ -725,10 +725,19 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   that `main()`'s `load_fn` was calling `datetime.now(UTC)` instead of
   the injected `at`, defeating `main(now=...)`'s test seam; threaded
   through in `9ce3e4e`. 252 ingest tests, 588 repo-wide tests green
-  at tip of each PR. **Pattern applied for the third time** (S20 s2,
+  at tip of each PR. **PR #151 closed the M3 loop** (2026-12-15):
+  dev-BQ integration test for `main()` — throwaway raw + audit tables
+  via `CREATE TABLE … LIKE`, 24 seeded success rows collapse the
+  retry set so only `prev_hour` runs, pinned `now` 2h behind
+  wall-clock to stay inside the 3-day partition retention + after
+  GH Archive's :05 publish lag, asserts exit 0 + FM-14 reconciliation
+  (`parquet_rows == rows_loaded == COUNT(*)`); 1 passed in 109.60s
+  in Cloud Shell. **Pattern applied for the third time** (S20 s2,
   S21 audit, S22 orchestrator): Protocol-first seam, pure-logic PR
   with fakes, real adapter as a thin wrapper, integration test in a
-  separate PR.
+  separate PR. **Flips M3 `s1+s2` and `raw_ingest_audit` bullets
+  from `[~]` to `[x]`** — M3 code-complete; deploy wire-up waits on
+  cutover.
 
 ## Subsystem: Analytics & Modeling
 
@@ -866,13 +875,16 @@ audit adapter end-to-end against dev BQ**: `AuditBQClient` Protocol
 and two methods on `BigQueryAdapter` (fetch_prior_attempts via
 `tabledata.list`, append_audit_row via `load_table_from_json`
 WRITE_APPEND), 13 unit tests + 1 integration test green (23.89s in
-Cloud Shell). **S22 wired the orchestrator end-to-end**: PR #148
+Cloud Shell). **S22 wired the orchestrator end-to-end and closed M3**: PR #148
 `run_once` pure-logic orchestrator (hour-loop retry → s1 → s2 →
 audit append), PR #149 `__main__` Cloud Run entrypoint (first
 env-var surface in the repo). FM-18 decision locked at review:
-caught exceptions write no audit row (data_contract.md §4.6). Only
-the dev-BQ integration test (PR 3) remains before M3's `s1+s2` and
-`raw_ingest_audit` bullets flip from `[~]` to `[x]`.
+caught exceptions write no audit row (data_contract.md §4.6).
+**PR #151 dev-BQ integration test** proved `main()` end-to-end
+against live dev BQ (1 passed in 109.60s in Cloud Shell), flipping
+M3's `s1+s2` and `raw_ingest_audit` bullets from `[~]` to `[x]`.
+Deploy wire-up (Cloud Run `command`, first `--source` build) waits
+on cutover.
 - `main` still at `baseline-pre-agentic`.
 - `build/agentic` is the active branch. Dev project
   `oss-pulse-dev-2026` now fully Terraform-managed (every S09
@@ -882,15 +894,11 @@ the dev-BQ integration test (PR 3) remains before M3's `s1+s2` and
   (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
   bucket at cutover.
 
-**What's open (post-S22):**
-- **M3 `main()` dev-BQ integration test (PR 3)** — end-to-end run of
-  `python -m osp_ingest` against throwaway dev tables with a seeded
-  audit history, a pinned `now` on a known-good past GH Archive hour,
-  and asserts on exit 0 + the raw and audit rows written. Matches the
-  S20/S21 code-then-integration split; author runs in Cloud Shell.
-  Flips the M3 `s1+s2` and `raw_ingest_audit` bullets to `[x]`.
-  Deploy wire-up (first `gcloud run jobs deploy --source`; Terraform
-  container `command` confirmation) waits on cutover.
+**What's open (post-S22 / post-PR #151):**
+- **M3 deploy wire-up** — first `gcloud run jobs deploy --source` for
+  the ingest job; confirms the Cloud Run container `command` (buildpack
+  default or explicit `python -m osp_ingest`) and updates
+  `terraform/cloud_run_jobs.tf` if needed. Waits on cutover.
 - **M4 language-lookup sub-item (b)** — BQ swap integration (load jobs
   to staging, `CREATE OR REPLACE` swap). Dev BigQuery available; same
   Protocol-first seam as S20/S21/S22.
@@ -914,11 +922,11 @@ the dev-BQ integration test (PR 3) remains before M3's `s1+s2` and
   run-level labels so `cost_model.md` §10 attribution works for the
   raw load job (OPEN_LOOPS, from S22).
 
-**What's next:** M3's PR 3 integration test is the direct follow-on —
-it flips the M3 `s1+s2` and `raw_ingest_audit` bullets to `[x]`.
-**M4 language-lookup sub-item (b)** is equally good and keeps riding
-the Protocol-first seam; **D2** is a smaller pickup that would round
-out M2's walking skeleton.
+**What's next:** M3 is code-complete; **M4 language-lookup sub-item
+(b)** keeps riding the Protocol-first seam proven across S20/S21/S22
+and is the natural next ingest-adjacent surface. **D2** is a smaller
+pickup that would round out M2's walking skeleton. M3 marts and the
+language-lookup Cloud Run deploy wait on cutover.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
