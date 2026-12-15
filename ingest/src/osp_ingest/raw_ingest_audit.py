@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 # pyarrow ships no py.typed marker; stubs live in a separate third-party
 # package we chose not to add.
@@ -221,3 +222,39 @@ def log_outcome(row: AuditRow, logger: logging.Logger) -> None:
             "ingest_run_id": row.ingest_run_id,
         },
     )
+
+
+class AuditBQClient(Protocol):
+    """The two BigQuery operations the audit writer needs. Implementations:
+    the real ``google.cloud.bigquery.Client``-backed adapter, plus the
+    in-test fake.
+
+    Separate from s2's ``BQClient`` seam (``s2_gharchive_gcs_parquet_to_bq_raw``):
+    s2 loads one hour's Parquet, the audit writer appends one row and
+    reads the hour's prior attempts. Two Protocols keep each caller's
+    dependency surface minimal.
+    """
+
+    def fetch_prior_attempts(
+        self, *, table_fqn: str, event_hour: datetime
+    ) -> list[AuditRow]:
+        """Return every ``raw_ingest_audit`` row for ``event_hour``.
+
+        Order is not guaranteed; ``compute_attempt_number`` sorts by
+        ``started_at``. Reads via ``tabledata.list`` (free, data_contract
+        §4.5), not a query — the audit table is tiny by design (~730
+        rows/month in prod, tables.tf `raw_ingest_audit` comment).
+        """
+        ...
+
+    def append_audit_row(
+        self, *, table_fqn: str, row: AuditRow, labels: dict[str, str]
+    ) -> None:
+        """Append one ``AuditRow`` via a BigQuery load job.
+
+        Load jobs only — never DML (cost_model §4.4). ``labels`` includes
+        ``component`` per cost_model §10. The job blocks on
+        ``job.result()`` so a failure to write the audit row raises
+        (DECISIONS §6).
+        """
+        ...
