@@ -8,7 +8,7 @@
 -- Exists so `dim_actors` doesn't scan `raw_gharchive_events` directly
 -- (contract §4.4 final sentence).
 
-{{ config(materialized='view') }}
+-- Materialization inherited from dbt_project.yml's `staging: +materialized: view`.
 
 select
     actor_id

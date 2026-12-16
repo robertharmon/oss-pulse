@@ -27,7 +27,15 @@ Format:
 
 ## Open
 
-_(none)_
+### Q2. Tie-break for `stg_repos.repo_name` / `stg_actors.actor_login` on same `created_at`?  (opened 2026-12-16, blocks: nothing)
+**Context:** `stg_repos` and `stg_actors` (contract §4.4) pick the "latest-seen" natural key per PK via `ANY_VALUE(col HAVING MAX created_at)` over `stg_events`. If two rows for the same `repo_id`/`actor_id` share the exact `created_at` with different natural-key values, BigQuery's `ANY_VALUE` picks non-deterministically. Contract §4.4 says "latest-seen" without pinning a tie-break. Downstream `dim_repos`/`dim_actors` inherits whatever lands.
+
+**Options:**
+- **(a) Recommended.** Accept non-determinism and declare "ties are rare and either value is a valid 'current' name." Cost: zero code; tests 14 and 18 in `_unit_tests.yml` already avoid the tie case. Flaky M-01 only if two renames happen in the same TIMESTAMP tick for the same PK — effectively impossible.
+- **(b)** Secondary order by `ingested_at desc` (then `ingest_run_id desc` as the ultimate deterministic anchor). Cost: a `ROW_NUMBER()` CTE replaces the `ANY_VALUE` one-liner in both staging models. Matches the pattern we used for `latest_successful_per_hour` in `stg_events` after Session 26's reviewer-round SF-1.
+- **(c)** Store ALL seen names per PK as an array. Cost: contract change (§4.4 column shape) + dim rework. Rejected as overkill.
+
+**Answer:** _(author fills in)_
 
 ## Answered
 

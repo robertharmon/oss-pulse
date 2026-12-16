@@ -49,10 +49,20 @@ models:
                 - SponsorshipEvent
                 - WatchEvent
       - name: actor_id
-        data_tests: [not_null]
+        description: Joins to `stg_actors.actor_id` (contract §4.4).
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_actors')
+              field: actor_id
       - name: actor_login
       - name: repo_id
-        data_tests: [not_null]
+        description: Joins to `stg_repos.repo_id` (contract §4.4).
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_repos')
+              field: repo_id
       - name: repo_name
       - name: org_id
       - name: org_login
