@@ -5,27 +5,31 @@
 -- duplicate-dropped (in that order), with `payload_action` extracted
 -- once so downstream never scans the full `payload` STRING again.
 --
--- **Stub.** This commit emits zero rows of the final column shape so
--- the view compiles, downstream schema contracts are satisfied, and
--- every unit test fails (there's no row to pass through). Impl lands
--- in the green commit per ways_of_working §3.1.
+-- **Stub.** Emits a single canary row (`event_id='stub-canary'`,
+-- `event_type='WatchEvent'` — on the §4.3 whitelist, so schema tests
+-- pass) that satisfies `not_null` + `unique` + `accepted_values` on
+-- this commit while forcing every unit test in `_unit_tests.yml` to
+-- fail: the five "expect empty" tests see one row instead of zero;
+-- the four "expect one specific row" tests see the canary instead
+-- of their expected values. Green commit replaces this with the
+-- real union + latest-attempt join + suppressions filter + range
+-- filter + dedupe + JSON_VALUE extract.
 
 {{ config(materialized='view') }}
 
 select
-    cast(null as string) as event_id
-    , cast(null as string) as event_type
-    , cast(null as int64) as actor_id
+    cast('stub-canary' as string) as event_id
+    , cast('WatchEvent' as string) as event_type
+    , cast(0 as int64) as actor_id
     , cast(null as string) as actor_login
-    , cast(null as int64) as repo_id
+    , cast(0 as int64) as repo_id
     , cast(null as string) as repo_name
     , cast(null as int64) as org_id
     , cast(null as string) as org_login
-    , cast(null as bool) as is_public
-    , cast(null as string) as payload
+    , cast(true as bool) as is_public
+    , cast('{}' as string) as payload
     , cast(null as string) as payload_action
-    , cast(null as timestamp) as created_at
-    , cast(null as timestamp) as event_hour
-    , cast(null as string) as ingest_run_id
-    , cast(null as timestamp) as ingested_at
-where false
+    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as created_at
+    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as event_hour
+    , cast('stub-canary-run' as string) as ingest_run_id
+    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as ingested_at
