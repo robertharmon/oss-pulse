@@ -52,8 +52,10 @@ from datetime import UTC, datetime
 from google.cloud import bigquery
 
 from osp_language.bq_io import BigQueryAdapter
+from osp_language.clock import SystemClock
 from osp_language.http_fetcher import HttpGitHubFetcher
 from osp_language.run_once import (
+    Clock,
     GitHubFetcher,
     RunConfig,
     RunReport,
@@ -172,17 +174,21 @@ def main(
     env_mapping: Mapping[str, str] | None = None,
     now: datetime | None = None,
     github_fetcher: GitHubFetcher | None = None,
+    clock: Clock | None = None,
 ) -> int:
     """Open the real GCP + HTTP clients, build the adapters,
     ``run_language_once``, return the exit code.
 
     ``env_mapping`` defaults to ``os.environ``; ``now`` defaults to
     ``datetime.now(UTC)``; ``github_fetcher`` defaults to an
-    ``HttpGitHubFetcher`` built from the token in env. All three are
+    ``HttpGitHubFetcher`` built from the token in env; ``clock``
+    defaults to ``SystemClock()`` so the orchestrator honors ADR 0006's
+    pacing, task-timeout break, and 429 bailout in prod. All four are
     injectable so the integration test can pin them without
     monkey-patching — ADR 0006 §7's "recorded responses only" rule
     means the dev-BQ integration test substitutes a fixture-backed
-    fetcher instead of hitting live GitHub.
+    fetcher instead of hitting live GitHub, and a zero-delay fake
+    clock so recorded runs finish in milliseconds.
     """
     env_map = env_mapping if env_mapping is not None else os.environ
     at = now if now is not None else datetime.now(UTC)
@@ -193,6 +199,7 @@ def main(
     fetcher: GitHubFetcher = github_fetcher or HttpGitHubFetcher(
         token=env_config.github_token, user_agent=env_config.user_agent
     )
+    run_clock: Clock = clock if clock is not None else SystemClock()
 
     with bigquery.Client(project=env_config.project_id) as bq_client:
         adapter = BigQueryAdapter(bq_client)
@@ -201,6 +208,7 @@ def main(
             config=run_config,
             bq_client=adapter,
             github_fetcher=fetcher,
+            clock=run_clock,
         )
 
     return exit_code_for_report(report)
