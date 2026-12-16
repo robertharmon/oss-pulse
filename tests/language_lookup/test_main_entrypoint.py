@@ -304,3 +304,30 @@ def test_exit_code_zero_when_outcome_no_candidates() -> None:
     code = _try_exit_code(_run_report("no_candidates"))
     assert code is not None
     assert code == 0
+
+
+def test_exit_code_zero_when_outcome_timed_out() -> None:
+    """Test 11 — report.outcome == 'timed_out' → exit 0.
+
+    The task-timeout break (ADR 0006 §3 step 4) is a designed path, not
+    a failure: the orchestrator stops fetching with ~5 minutes of task
+    budget left, flushes the staging load + swap + drop, and logs the
+    unreached count. Cloud Run should see a clean exit so the job is
+    marked successful and next week's run picks up the remainder.
+    """
+    code = _try_exit_code(_run_report("timed_out"))
+    assert code is not None
+    assert code == 0
+
+
+def test_exit_code_zero_when_outcome_rate_limited() -> None:
+    """Test 12 — report.outcome == 'rate_limited' → exit 0.
+
+    ADR 0006 §5 FM-16 "Per-repo 429 (secondary)" says: "after 3
+    consecutive, exit cleanly. Log WARNING. No alert." A WARNING log
+    plus a zero exit code is the shape that satisfies "no alert" — a
+    non-zero exit makes Cloud Run surface the job as failed.
+    """
+    code = _try_exit_code(_run_report("rate_limited"))
+    assert code is not None
+    assert code == 0
