@@ -129,6 +129,7 @@ def load_hour(
     raw_table_fqn: str,
     bq_client: BQClient,
     now: datetime,
+    labels: dict[str, str] | None = None,
 ) -> S2Result:
     """Load the hour's Parquet into ``raw_gharchive_events``.
 
@@ -138,9 +139,13 @@ def load_hour(
        human-readable ``error_message`` — the caller never issues the
        load job.
     2. Call ``bq_client.load_parquet_from_gcs`` with the hour's
-       partition decorator and a ``component`` label set to the
-       attempt's ``ingest_run_id`` (cost_model.md §10 ties billing to
-       the attempt).
+       partition decorator and a merged labels dict for cost_model.md
+       §10 attribution: ``{**labels, "ingest_run_id": ingest_run_id}``.
+       ``labels`` carries the run-level ``{"component": "ingest",
+       "env": "<env>"}`` (DECISIONS §4) from the orchestrator;
+       ``ingest_run_id`` keeps the attempt pinned so a specific load
+       job stays identifiable in billing. ``labels=None`` preserves
+       the pre-fix single-slot behavior until the impl commit lands.
     3. Reconcile: if ``LoadJobOutcome.rows_loaded != parquet_rows``,
        return ``S2Result(outcome='failed', failure_mode='FM-14', ...)``
        with the mismatch quoted in ``error_message``. The rows stay in
