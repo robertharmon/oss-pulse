@@ -656,6 +656,204 @@ unit_tests:
           payload_action: "opened"
           ingest_run_id: "run-compound"
 
+  # ──────────────────────────────────────────────────────────────────
+  # 12. stg_repos — one row per `repo_id` (contract §4.4 grain). Two
+  # events for repo_id=100 and one for repo_id=200 → two output rows.
+  # Fails against the zero-row stub (expect 2, got 0).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_repos_one_row_per_repo_id
+    model: stg_repos
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/repo-a"
+            created_at: "2026-11-10 10:00:00+00"
+          - repo_id: 100
+            repo_name: "owner/repo-a"
+            created_at: "2026-11-10 14:00:00+00"
+          - repo_id: 200
+            repo_name: "owner/repo-b"
+            created_at: "2026-11-10 11:00:00+00"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "owner/repo-a"
+          first_seen_at: "2026-11-10 10:00:00+00"
+          last_seen_at: "2026-11-10 14:00:00+00"
+        - repo_id: 200
+          repo_name: "owner/repo-b"
+          first_seen_at: "2026-11-10 11:00:00+00"
+          last_seen_at: "2026-11-10 11:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 13. stg_repos — `first_seen_at` / `last_seen_at` bracket all the
+  # repo's events (contract §4.4). Three rows for repo_id=100 at
+  # 10:00, 14:00, and 08:00 two days later → first=10:00, last=08:00.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_repos_first_last_seen_at_bracket_events
+    model: stg_repos
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/repo-a"
+            created_at: "2026-11-10 10:00:00+00"
+          - repo_id: 100
+            repo_name: "owner/repo-a"
+            created_at: "2026-11-10 14:00:00+00"
+          - repo_id: 100
+            repo_name: "owner/repo-a"
+            created_at: "2026-11-12 08:00:00+00"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "owner/repo-a"
+          first_seen_at: "2026-11-10 10:00:00+00"
+          last_seen_at: "2026-11-12 08:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 14. stg_repos — latest-seen `repo_name` wins on rename (contract
+  # §4.1 rename-lag note; §4.4 natural key). Two rows for repo_id=100:
+  # `old-owner/repo` at 2026-11-10 10:00, then `new-owner/repo` at
+  # 2026-11-12 08:00. Expect the later name on the output row.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_repos_latest_repo_name_wins_on_rename
+    model: stg_repos
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "old-owner/repo"
+            created_at: "2026-11-10 10:00:00+00"
+          - repo_id: 100
+            repo_name: "new-owner/repo"
+            created_at: "2026-11-12 08:00:00+00"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "new-owner/repo"
+          first_seen_at: "2026-11-10 10:00:00+00"
+          last_seen_at: "2026-11-12 08:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 15. stg_repos — empty input yields empty output. Regression guard
+  # for the degenerate case. Note: vacuously passes against the
+  # zero-row stub, which is the right outcome for this case — the stub
+  # happens to behave correctly on empty input.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_repos_empty_input_empty_output
+    model: stg_repos
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows: []
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 16. stg_actors — one row per `actor_id` (contract §4.4 grain).
+  # Mirrors test 12 for repos. Fails against the zero-row stub.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_actors_one_row_per_actor_id
+    model: stg_actors
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - actor_id: 100
+            actor_login: "alice"
+            created_at: "2026-11-10 10:00:00+00"
+          - actor_id: 100
+            actor_login: "alice"
+            created_at: "2026-11-10 14:00:00+00"
+          - actor_id: 200
+            actor_login: "bob"
+            created_at: "2026-11-10 11:00:00+00"
+    expect:
+      format: dict
+      rows:
+        - actor_id: 100
+          actor_login: "alice"
+          first_seen_at: "2026-11-10 10:00:00+00"
+          last_seen_at: "2026-11-10 14:00:00+00"
+        - actor_id: 200
+          actor_login: "bob"
+          first_seen_at: "2026-11-10 11:00:00+00"
+          last_seen_at: "2026-11-10 11:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 17. stg_actors — `first_seen_at` / `last_seen_at` bracket all the
+  # actor's events (contract §4.4). Mirrors test 13.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_actors_first_last_seen_at_bracket_events
+    model: stg_actors
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - actor_id: 100
+            actor_login: "alice"
+            created_at: "2026-11-10 10:00:00+00"
+          - actor_id: 100
+            actor_login: "alice"
+            created_at: "2026-11-10 14:00:00+00"
+          - actor_id: 100
+            actor_login: "alice"
+            created_at: "2026-11-12 08:00:00+00"
+    expect:
+      format: dict
+      rows:
+        - actor_id: 100
+          actor_login: "alice"
+          first_seen_at: "2026-11-10 10:00:00+00"
+          last_seen_at: "2026-11-12 08:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 18. stg_actors — latest-seen `actor_login` wins on rename
+  # (contract §4.1 rename-lag note; §4.4 natural key). Mirrors test 14.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_actors_latest_actor_login_wins_on_rename
+    model: stg_actors
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - actor_id: 100
+            actor_login: "alice-old"
+            created_at: "2026-11-10 10:00:00+00"
+          - actor_id: 100
+            actor_login: "alice-new"
+            created_at: "2026-11-12 08:00:00+00"
+    expect:
+      format: dict
+      rows:
+        - actor_id: 100
+          actor_login: "alice-new"
+          first_seen_at: "2026-11-10 10:00:00+00"
+          last_seen_at: "2026-11-12 08:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 19. stg_actors — empty input yields empty output. Mirrors test 15;
+  # vacuously passes against the zero-row stub.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_stg_actors_empty_input_empty_output
+    model: stg_actors
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows: []
+    expect:
+      format: dict
+      rows: []
+
 # ──────────────────────────────────────────────────────────────────────
 # Spec ambiguities (flagged; do not resolve here per role rules):
 #
@@ -678,3 +876,14 @@ unit_tests:
 #     now + 59 minutes vs. now + 61 minutes) would need the author to
 #     confirm that `CURRENT_TIMESTAMP()` is evaluated once per query
 #     (so both sides see the same "now"). Logged for QUESTIONS.md.
+#
+# A3. **Latest-name tie-breaker (stg_repos / stg_actors).** Contract
+#     §4.4 says "latest-seen" natural key per PK, and §4.1 notes that
+#     `repo_name`/`actor_login` can lag renames. The spec doesn't pin
+#     what happens when two rows for the same PK share the exact
+#     `created_at` with different natural-key values. Defensible
+#     readings: (a) pick the row with the later `ingested_at`; (b)
+#     fall back to `ANY_VALUE` (non-deterministic). Tests 14 and 18
+#     use strictly ordered `created_at` so they pass either way. A
+#     ties-test needs the author to pin the rule. Logged for
+#     QUESTIONS.md.
