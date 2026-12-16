@@ -5,8 +5,9 @@ Reads:  a Parquet blob in ``gs://osp-raw-events-<env>/`` that Stage 1
         ``parquet_rows`` count (from the s1 ``IngestResult``).
 Writes: one partition of ``osp_raw_<env>.raw_gharchive_events`` via a
         BigQuery load job with ``WRITE_TRUNCATE`` on the hour's partition,
-        the attempt's ``ingest_run_id`` as the job's ``component`` label,
-        and FM-13 / FM-14 handled.
+        a merged ``{component, env, ingest_run_id}`` labels dict (per
+        cost_model.md §10, with the attempt's ``ingest_run_id`` as the
+        per-load pin), and FM-13 / FM-14 handled.
 
 **Pure logic + Protocol seam.** This module declares a ``BQClient``
 Protocol and depends only on it, never on ``google-cloud-bigquery``.
@@ -21,7 +22,8 @@ Spec:
   would expire on arrival)
 - data_contract.md §4.6 FM-14 (``parquet_rows`` ≠ ``rows_loaded`` ->
   the attempt is recorded ``failed``)
-- cost_model.md §10 (``component`` label on every billable operation)
+- cost_model.md §10 (``component`` + ``env`` labels on every billable
+  operation; ``ingest_run_id`` pins the specific load attempt)
 """
 
 from __future__ import annotations
