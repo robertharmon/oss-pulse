@@ -1,35 +1,133 @@
 -- stg_events — contract §4.2.
 --
--- Final view semantics: union of raw + backfill, filtered to each
--- hour's latest successful ingest attempt, suppressed → out-of-range →
--- duplicate-dropped (in that order), with `payload_action` extracted
--- once so downstream never scans the full `payload` STRING again.
---
--- **Stub.** Emits a single canary row (`event_id='stub-canary'`,
--- `event_type='WatchEvent'` — on the §4.3 whitelist, so schema tests
--- pass) that satisfies `not_null` + `unique` + `accepted_values` on
--- this commit while forcing every unit test in `_unit_tests.yml` to
--- fail: the five "expect empty" tests see one row instead of zero;
--- the four "expect one specific row" tests see the canary instead
--- of their expected values. Green commit replaces this with the
--- real union + latest-attempt join + suppressions filter + range
--- filter + dedupe + JSON_VALUE extract.
+-- Union of `raw_gharchive_events` and its backfill twin (ADR 0003 §3),
+-- filtered to each hour's latest successful ingest attempt, then
+-- dropping rows by first matching rule (contract §4.2):
+--   1. suppressed (actor_id in actor_suppressions OR repo_id in
+--      repo_suppressions);
+--   2. out of range (`created_at` outside
+--      `[2015-01-01, CURRENT_TIMESTAMP() + 1 hour]`, FM-11);
+--   3. duplicate (second or later row with an `event_id` already kept
+--      for that day, FM-10).
+-- `payload_action` is extracted once via `JSON_VALUE(payload, '$.action')`
+-- so `fct_events` and the marts don't scan the full `payload` STRING
+-- (contract §4.2 final bullet).
 
 {{ config(materialized='view') }}
 
+with raw_union as (
+    select
+        event_id
+        , event_type
+        , actor_id
+        , actor_login
+        , repo_id
+        , repo_name
+        , org_id
+        , org_login
+        , is_public
+        , payload
+        , created_at
+        , event_hour
+        , ingest_run_id
+        , ingested_at
+    from {{ source('gharchive', 'raw_gharchive_events') }}
+    union all
+    select
+        event_id
+        , event_type
+        , actor_id
+        , actor_login
+        , repo_id
+        , repo_name
+        , org_id
+        , org_login
+        , is_public
+        , payload
+        , created_at
+        , event_hour
+        , ingest_run_id
+        , ingested_at
+    from {{ source('gharchive', 'raw_gharchive_events_backfill') }}
+)
+
+-- Latest successful attempt per hour — contract §4.2 "Only rows from
+-- each hour's latest successful ingest attempt are read". Ties broken
+-- by `finished_at desc` so the newest success wins in the (rare) case
+-- of two successes on the same hour.
+, latest_successful_per_hour as (
+    select ingest_run_id
+    from {{ source('ingest', 'raw_ingest_audit') }}
+    where outcome = 'success'
+    qualify
+        row_number()
+            over (partition by event_hour order by finished_at desc)
+        = 1
+)
+
+, filtered_to_latest as (
+    select r.*
+    from raw_union as r
+    inner join latest_successful_per_hour as la
+        on r.ingest_run_id = la.ingest_run_id
+)
+
+-- Rule 1: suppressions. LEFT JOIN + IS NULL so a suppression match
+-- drops the row. actor_id and repo_id are both not-null in the
+-- source, so the IS NULL filter can't be fooled by a NULL join key.
+, suppressed_removed as (
+    select f.*
+    from filtered_to_latest as f
+    left join {{ ref('actor_suppressions') }} as acs
+        on f.actor_id = acs.actor_id
+    left join {{ ref('repo_suppressions') }} as rps
+        on f.repo_id = rps.repo_id
+    where acs.actor_id is null and rps.repo_id is null
+)
+
+-- Rule 2: out-of-range created_at (FM-11). BETWEEN is inclusive —
+-- matches the contract wording. `current_timestamp()` evaluates
+-- once per query; cost_model §4.4's ban on it in recurring queries
+-- applies to cached table queries, not views where staleness isn't
+-- material (the view is re-evaluated per read).
+, range_filtered as (
+    select *
+    from suppressed_removed
+    where
+        created_at >= timestamp '2015-01-01 00:00:00 UTC'
+        and created_at <= current_timestamp() + interval 1 hour
+)
+
+-- Rule 3: dedupe (FM-10). Partition by (date(created_at), event_id)
+-- rather than (event_hour, event_id) per contract §4.2 — duplicates
+-- within a day are dropped even if ingest put them in different
+-- hours. ORDER BY ingested_at ASC → the first-ingested row wins.
+, deduped as (
+    select *
+    from range_filtered
+    qualify
+        row_number()
+            over (
+                partition by date(created_at), event_id
+                order by ingested_at asc
+            )
+        = 1
+)
+
 select
-    cast('stub-canary' as string) as event_id
-    , cast('WatchEvent' as string) as event_type
-    , cast(0 as int64) as actor_id
-    , cast(null as string) as actor_login
-    , cast(0 as int64) as repo_id
-    , cast(null as string) as repo_name
-    , cast(null as int64) as org_id
-    , cast(null as string) as org_login
-    , cast(true as bool) as is_public
-    , cast('{}' as string) as payload
-    , cast(null as string) as payload_action
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as created_at
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as event_hour
-    , cast('stub-canary-run' as string) as ingest_run_id
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as ingested_at
+    event_id
+    , event_type
+    , actor_id
+    , actor_login
+    , repo_id
+    , repo_name
+    , org_id
+    , org_login
+    , is_public
+    , payload
+    , created_at
+    , event_hour
+    , ingest_run_id
+    , ingested_at
+    , json_value(payload, '$.action') as payload_action
+from deduped
