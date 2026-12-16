@@ -1,0 +1,78 @@
+# Contract: data_contract.md §4.2. These tests, plus the unit tests in
+# `_unit_tests.yml`, are the public surface the downstream fact and
+# marts rely on:
+#   * `not_null` on event_id, event_type, actor_id, repo_id, created_at
+#   * `unique` on event_id (raw duplicates are the whole reason staging
+#     dedupes; §4.2 rule 3)
+#   * `accepted_values` on event_type — §4.3 whitelist, warn + alert
+#     (FM-07: a new value means GitHub added an event type; the build
+#     keeps running but Discord fires)
+version: 2
+
+models:
+  - name: stg_events
+    description: >
+      Staging view over raw ∪ backfill. Latest-successful-attempt
+      per hour; suppressed → out-of-range → duplicate-dropped
+      (contract §4.2). `payload_action` extracted once via
+      `JSON_VALUE(payload, '$.action')`.
+    columns:
+      - name: event_id
+        description: Unique after dedupe (§4.2 rule 3).
+        data_tests: [not_null, unique]
+      - name: event_type
+        description: §4.3 whitelist. A new value fires FM-07.
+        data_tests:
+          - not_null
+          - accepted_values:
+              severity: warn
+              # FM-07: new event type doesn't block the build; the
+              # warn-tag-alert path is set once dbt test selectors are
+              # wired at M7. For now the warn result still surfaces in
+              # the CI log.
+              values:
+                - CommitCommentEvent
+                - CreateEvent
+                - DeleteEvent
+                - DiscussionEvent
+                - ForkEvent
+                - GollumEvent
+                - IssueCommentEvent
+                - IssuesEvent
+                - MemberEvent
+                - PublicEvent
+                - PullRequestEvent
+                - PullRequestReviewEvent
+                - PullRequestReviewCommentEvent
+                - PushEvent
+                - ReleaseEvent
+                - SponsorshipEvent
+                - WatchEvent
+      - name: actor_id
+        data_tests: [not_null]
+      - name: actor_login
+      - name: repo_id
+        data_tests: [not_null]
+      - name: repo_name
+      - name: org_id
+      - name: org_login
+      - name: is_public
+        data_tests: [not_null]
+      - name: payload
+        description: JSON-encoded STRING (contract §4.1).
+      - name: payload_action
+        description: >
+          Extracted once via JSON_VALUE; nullable because most event
+          types don't carry an `action` key.
+      - name: created_at
+        description: >
+          Within `[2015-01-01, CURRENT_TIMESTAMP() + 1 hour]` by
+          construction — the staging filter drops out-of-range rows
+          before this column lands.
+        data_tests: [not_null]
+      - name: event_hour
+        data_tests: [not_null]
+      - name: ingest_run_id
+        data_tests: [not_null]
+      - name: ingested_at
+        data_tests: [not_null]

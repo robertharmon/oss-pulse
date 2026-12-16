@@ -23,9 +23,18 @@ clean-targets:
 
 models:
   oss_pulse:
-    # Walking-skeleton model; replaced by real staging/core/mart configs in M4.
+    # Walking-skeleton model; retained during the M4 build-out, dropped
+    # when staging/core/marts are code-complete.
     hello:
       +materialized: table
+    # Contract §4.2: stg_events is a view (ADR 0003 §3 — a stored table
+    # would expire old backfilled days; the view re-applies its rules
+    # per read and lets date filters prune raw's partitions).
+    staging:
+      +materialized: view
+      +labels:
+        component: dbt
+        env: "{{ env_var('OSP_ENV') }}"
 
 seeds:
   oss_pulse:
