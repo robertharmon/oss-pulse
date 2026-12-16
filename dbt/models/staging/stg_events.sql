@@ -61,7 +61,18 @@ with raw_union as (
     where outcome = 'success'
     qualify
         row_number()
-            over (partition by event_hour order by finished_at desc)
+            over (
+                partition by event_hour
+                -- Secondary order by ingest_run_id so a same-finished_at
+                -- tie between two successful attempts for the same hour
+                -- (e.g. a schedule and a replay that both complete in
+                -- the same TIMESTAMP tick) picks deterministically.
+                -- Matters for M-01 (contract §5.9): two identical runs
+                -- must produce byte-identical stg_events. ingest_run_id
+                -- is not_null + unique on raw_ingest_audit (§4.5), so
+                -- it fully orders.
+                order by finished_at desc, ingest_run_id desc
+            )
         = 1
 )
 

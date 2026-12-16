@@ -26,6 +26,20 @@ Status markers:
   branches get cleaned up on every `git fetch`, no `--prune` flag needed.
   (Global config change; not a repo-local setting.)
 
+## Docs cleanups
+
+- [ ] **`data_contract.md` §4.2 materialization bullet says `stg_events`
+  dedupe partitions by `(event_hour, event_id)`, but rule 3 of the
+  same section says "already kept for that day" and the shipped
+  `stg_events.sql` partitions by `(date(created_at), event_id)`.**
+  Surfaced in PR N's reviewer round (2026-12-16). The per-day scope is
+  the correct one (and the one the unit tests pin, including
+  `test_duplicate_cross_hour_same_day_deduped`); the materialization
+  paragraph is the stale text. Update §4.2's materialization bullet to
+  describe the per-day partition and the FM-09 reason it's practically
+  equivalent to per-hour, so a future reader doesn't get whiplash.
+  Docs-only fix.
+
 ## Code cleanups
 
 - [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
