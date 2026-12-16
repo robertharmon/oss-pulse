@@ -1,11 +1,13 @@
 """Cloud Run jobs entrypoint: ``python -m osp_ingest``.
 
 Reads config from the process environment, opens
-``google.cloud.storage.Client`` and ``google.cloud.bigquery.Client`` in
-``with`` blocks (DECISIONS §7), builds the orchestrator adapters, calls
-``run_once``, and exits non-zero when the previous scheduled hour did
-not succeed. Retry hours that fail don't fail the run — they're already
-counted in the next scheduled invocation's retry set.
+``google.cloud.bigquery.Client`` in a ``with`` block (DECISIONS §7),
+constructs ``google.cloud.storage.Client`` bare (the SDK's client is
+not a context manager and has no ``close`` — GC cleans the urllib3
+pool), builds the orchestrator adapters, calls ``run_once``, and
+exits non-zero when the previous scheduled hour did not succeed.
+Retry hours that fail don't fail the run — they're already counted
+in the next scheduled invocation's retry set.
 
 **Env-var surface** (first use in the repo; Terraform's
 ``cloud_run_jobs.tf`` leaves the env block to ``--source`` deploys):
@@ -169,8 +171,8 @@ def main(
     can pin them without monkey-patching.
 
     ``google.cloud.storage.Client`` does not implement the context
-    manager protocol (OPEN_LOOPS note, 2026-12-14) — it's constructed
-    bare and relies on GC to clean up the underlying urllib3 pool.
+    manager protocol and has no ``close`` — it's constructed bare and
+    relies on GC to clean up the underlying urllib3 pool.
     ``google.cloud.bigquery.Client`` is context-managed per DECISIONS §7.
     """
     env_map = env_mapping if env_mapping is not None else os.environ

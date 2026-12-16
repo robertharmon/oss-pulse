@@ -28,15 +28,6 @@ Status markers:
 
 ## Code cleanups
 
-- [ ] **s1 `upload_parquet` docstring claims caller owns `storage.Client`
-  via `with` — but `google.cloud.storage.Client` doesn't implement the
-  context manager protocol.** Discovered 2026-12-14 while writing the
-  s2 integration test. The claim at
-  `ingest/src/osp_ingest/s1_gharchive_hour_to_gcs_parquet.py:468`
-  (and neighbors) should either say "the caller owns the
-  `storage.Client` lifetime (the SDK has no `close`; GC cleans the
-  urllib3 pool)" or route through a wrapper. Docs-only fix.
-
 - [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
   gymnastics when a signature-widening touches both a non-test file and
   its tests in different commits.** Surfaced in PR #153 (M4 b bq_io
