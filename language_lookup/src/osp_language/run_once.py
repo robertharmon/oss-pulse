@@ -22,10 +22,13 @@ operations + ``github_api.parse_response`` + ``cache.prioritize`` +
       ADR 0006 §5 "per-repo errors ... keep the previous cache row".
 5. Merge ``{**cache_snapshot, **new_rows}`` — new rows overwrite by
    ``repo_id``; untouched rows carry the last known language forward.
-6. ``bq_client.load_cache_rows`` → staging.
-7. ``bq_client.swap_staging_to_cache`` → atomic swap of the cache.
-8. ``bq_client.drop_table`` → staging cleanup.
-9. Return a ``RunReport`` summarizing what happened.
+6. ``bq_client.drop_table(staging_fqn)`` — guards against duplicate
+   rows when a prior run crashed between the load and the trailing
+   drop (DROP TABLE IF EXISTS, so a clean prior run is a free no-op).
+7. ``bq_client.load_cache_rows`` → staging.
+8. ``bq_client.swap_staging_to_cache`` → atomic swap of the cache.
+9. ``bq_client.drop_table`` → staging cleanup.
+10. Return a ``RunReport`` summarizing what happened.
 
 **Clock seam.** The orchestrator accepts an optional ``clock: Clock |
 None`` kwarg. When provided, three ADR 0006 §3/§5 behaviors turn on:
@@ -353,6 +356,14 @@ def run_language_once(
     merged = {**cache_snapshot, **new_rows}
     merged_rows = list(merged.values())
 
+    # Drop any stale staging before the WRITE_APPEND load. A prior
+    # weekly run that crashed between load_cache_rows and the trailing
+    # drop_table leaves staging populated; appending the merged set to
+    # it would ship duplicates to the cache via the CREATE OR REPLACE
+    # swap below, violating data_contract.md §5.7's one-row-per-repo_id
+    # grain. drop_table is DROP TABLE IF EXISTS, so a clean prior run
+    # (the common case) sees this as a free no-op.
+    bq_client.drop_table(table_fqn=config.staging_fqn, labels=config.labels)
     bq_client.load_cache_rows(
         staging_fqn=config.staging_fqn,
         rows=merged_rows,
