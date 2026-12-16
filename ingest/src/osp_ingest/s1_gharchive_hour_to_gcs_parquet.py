@@ -287,10 +287,13 @@ def upload_parquet(
 ) -> str:
     """Upload ``data`` to ``gs://{bucket_name}/{blob_path}`` and return its URI.
 
-    The caller owns ``client``'s lifetime via ``with`` (DECISIONS §7); this
-    function neither constructs nor closes it. Content-Type is set to
-    ``application/vnd.apache.parquet`` so GCS object listings identify the
-    blob honestly.
+    The caller owns ``client``'s lifetime (DECISIONS §7); this function
+    neither constructs nor closes it. ``google.cloud.storage.Client``
+    does not implement the context-manager protocol and has no
+    ``close`` — the SDK's requests Session is garbage-collected when
+    the client reference drops. Content-Type is set to
+    ``application/vnd.apache.parquet`` so GCS object listings identify
+    the blob honestly.
 
     Spec: docs/architecture.md §2 (GCS layout) and docs/access_matrix.md
     §4 (ingest's ``storage.objectUser`` grant on ``osp-raw-events-<env>``
@@ -465,7 +468,9 @@ def ingest_hour(
     ``events_to_arrow_table`` → ``table_to_parquet_bytes`` →
     ``upload_parquet``. Generates ``ingest_run_id`` (UUID4) and the
     ``started_at`` / ``finished_at`` UTC timestamps itself; the caller
-    owns the ``storage.Client`` lifetime via ``with`` (DECISIONS §7).
+    owns the ``storage.Client`` lifetime (DECISIONS §7). The GCS SDK's
+    ``Client`` is not a context manager and has no ``close`` — the
+    underlying requests Session is GC-cleaned when the reference drops.
 
     Spec: docs/data_contract.md §3.3 (failure modes) and §4.5
     (``raw_ingest_audit`` columns); docs/architecture.md §4.2 (trace
