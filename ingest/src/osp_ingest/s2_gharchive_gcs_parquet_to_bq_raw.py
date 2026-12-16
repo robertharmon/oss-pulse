@@ -182,7 +182,7 @@ def load_hour(
         gcs_uri=gcs_uri,
         table_fqn=raw_table_fqn,
         partition_date=partition_decorator_for_hour(expected_hour),
-        labels={"component": ingest_run_id},
+        labels={**(labels or {}), "ingest_run_id": ingest_run_id},
     )
 
     if load_outcome.rows_loaded != parquet_rows:

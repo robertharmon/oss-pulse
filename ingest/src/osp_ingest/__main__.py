@@ -209,6 +209,7 @@ def main(
                 raw_table_fqn=env_config.raw_table_fqn,
                 bq_client=adapter,
                 now=at,
+                labels=run_config.labels,
             )
 
         report = run_once(
