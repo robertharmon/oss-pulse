@@ -7,14 +7,13 @@
 --
 -- Exists so `dim_actors` doesn't scan `raw_gharchive_events` directly
 -- (contract §4.4 final sentence).
---
--- **Stub.** Zero rows; green commit replaces with the real aggregate.
 
 {{ config(materialized='view') }}
 
 select
-    cast(null as int64) as actor_id
-    , cast(null as string) as actor_login
-    , cast(null as timestamp) as first_seen_at
-    , cast(null as timestamp) as last_seen_at
-where false
+    actor_id
+    , any_value(actor_login having max created_at) as actor_login
+    , min(created_at) as first_seen_at
+    , max(created_at) as last_seen_at
+from {{ ref('stg_events') }}
+group by actor_id

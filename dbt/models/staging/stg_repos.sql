@@ -7,14 +7,13 @@
 --
 -- Exists so `dim_repos` doesn't scan `raw_gharchive_events` directly
 -- (contract §4.4 final sentence).
---
--- **Stub.** Zero rows; green commit replaces with the real aggregate.
 
 {{ config(materialized='view') }}
 
 select
-    cast(null as int64) as repo_id
-    , cast(null as string) as repo_name
-    , cast(null as timestamp) as first_seen_at
-    , cast(null as timestamp) as last_seen_at
-where false
+    repo_id
+    , any_value(repo_name having max created_at) as repo_name
+    , min(created_at) as first_seen_at
+    , max(created_at) as last_seen_at
+from {{ ref('stg_events') }}
+group by repo_id
