@@ -340,8 +340,12 @@ def run_language_once(
 
         # Per-request pacing — ADR 0006 §3. ``should_pause`` fires when
         # the primary budget is at or below the 50-request threshold;
-        # sleep until the header-reported reset + 2 s of grace.
-        if should_pause(response.rate_limit):
+        # sleep until the header-reported reset + 2 s of grace. Skip
+        # on 429: the ADR §5 FM-16 response to a secondary rate-limit
+        # is exponential backoff + 3-strike bailout above, not a
+        # primary-reset sleep (primary reset can be an hour away and
+        # the 3-strike exit handles the escalation).
+        if response.http_status != 429 and should_pause(response.rate_limit):
             clock.sleep_until(response.rate_limit.reset_at + timedelta(seconds=2))
 
     repos_pending = len(ordered) - repos_attempted
