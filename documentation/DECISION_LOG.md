@@ -1,6 +1,6 @@
 # Decision Log
 
-> **25 sessions**, most recent 2026-12-16. A session-indexed history of
+> **26 sessions**, most recent 2026-12-16. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -34,6 +34,7 @@
 | 23 | 2026-12-15 | [M3 Closeout, M4 (b) End-to-End, Two Process Learnings](Session23_20261215_m3_closeout_m4_bq_io.md) | Data Ingestion / Analytics & Modeling |
 | 24 | 2026-12-15 | [M4 Language-Lookup Orchestrator End-to-End](Session24_20261215_m4_language_orchestrator.md) | Analytics & Modeling / Data Ingestion |
 | 25 | 2026-12-16 | [M4 Language-Lookup Hardening + OPEN_LOOPS Cleanup](Session25_20261216_m4_hardening_and_cleanup.md) | Analytics & Modeling / Data Ingestion |
+| 26 | 2026-12-16 | [M4 dbt Foundation: D2 Close, Sources + Seeds, stg_events](Session26_20261216_m4_dbt_foundation.md) | Analytics & Modeling / Foundation & Governance |
 
 ---
 
@@ -932,6 +933,56 @@ decisions.
   real GC-cleanup story. **3 of 5 OPEN_LOOPS code entries closed**
   (pre-commit mypy stashing remains; author-action entries like
   repo topics + fetch-prune + protect-main checks still pending).
+- **S26** `M4 dbt foundation: D2 close, sources + seeds, stg_events` —
+  Can M4 model work start layering, and what does the first real
+  staging view look like against dev BQ?
+  Three PRs. **#167** closes D2 retroactively — the dbt walking
+  skeleton + `dbt-build-dev` CI job had been live since Session 10's
+  PR #61, auto-creating `osp_analytics_dev` bare (which ADR 0008
+  Step 7 later imported); `ci/dbt-build-dev` has been green on
+  every PR since. Trackers lagged two weeks. Flip `[ ]` → `[x]` +
+  provenance notes citing PR #61 and PR #166 for the confirmation.
+  **#168** lands the two foundations every downstream model depends
+  on: `dbt/models/sources.yml` declares the `gharchive` source with
+  env-driven `database` / `schema` (new `DBT_RAW_DATASET` env var
+  separates raw from analytics), `not_null` tests mirror contract
+  §4.1's REQUIRED columns; `dbt/seeds/{actor,repo}_suppressions.csv`
+  + `_seeds.yml` with `not_null` + `unique` tests per security.md
+  §2.2. Three reviewer-round fixes: CODEOWNERS coverage for
+  sources.yml / _seeds.yml / profiles.yml; drop dev defaults on
+  `DBT_RAW_DATASET` + `OSP_ENV` for DECISIONS §6 fail-fast;
+  tightened backfill-twin docstring. **dbt-bigquery empty-seed
+  gotcha** surfaced in CI: `load_table_from_dataframe` with an
+  empty DataFrame reports success but doesn't materialize a
+  physical BQ table; four seed tests failed "Table not found"
+  until one sentinel row per seed (`-1`, reserved) was added.
+  **#169** lands `stg_events` — the first real staging view per
+  contract §4.2. Six CTEs: `raw_union` (explicit 14-col lists on
+  both branches — schema drift fails at compile), `latest_successful_per_hour`
+  (ties broken by `(finished_at desc, ingest_run_id desc)` so M-01
+  can't flake), `filtered_to_latest`, `suppressed_removed` (LEFT
+  JOIN + IS NULL), `range_filtered` (`[2015-01-01, now+1h]`,
+  FM-11), `deduped` (`partition by date(created_at), event_id
+  order by ingested_at asc` — per-day scope per rule 3, FM-10).
+  Final SELECT extracts `payload_action` via `JSON_VALUE` once.
+  **11 dbt unit tests** — 9 red-commit (happy path, both
+  suppressions, both range boundaries, same-hour duplicate, failed
+  attempt, backfill unions in, null payload_action) + 2
+  reviewer-round (cross-hour dedupe, rule-precedence compound).
+  Test-writer flagged that the zero-row stub made 5 "expect empty"
+  tests vacuously pass → canary-row stub tightening fixed red-proof
+  discipline. Two spec ambiguities documented in `_unit_tests.yml`
+  footer: A1 (dedupe `ASC` chosen), A2 (upper-boundary precision).
+  Reviewer round closed: SF-1 (deterministic tie-break), Nits 3+4
+  (coverage gaps), Nit 2 (contract §4.2 doc drift → OPEN_LOOPS).
+  **Three dbt+BigQuery learnings** (S26 doc §5): empty seeds don't
+  materialize → sentinel rows; unit tests introspect source
+  schemas even with inline `data_type` → `on-run-start` hook
+  creates the backfill twin in dev; `failure-mode-coverage` needs
+  manual baseline updates after tagged tests land. **+2 OPEN_LOOPS**
+  (backfill-twin Terraform, contract doc drift); M4 dbt foundation
+  is now real — next session can layer stg_repos/stg_actors or
+  fct_events on top.
 
 ## Subsystem: Orchestration & Observability
 
