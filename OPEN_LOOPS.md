@@ -26,6 +26,20 @@ Status markers:
   branches get cleaned up on every `git fetch`, no `--prune` flag needed.
   (Global config change; not a repo-local setting.)
 
+## Code cleanups
+
+- [ ] **`raw_gharchive_events_backfill` only exists via an `on-run-start`
+  DDL hook in `dbt_project.yml`.** Added 2026-12-16 as the pragmatic
+  fix for dbt-bigquery's unit-test compile needing the twin to exist
+  (ADR 0003 §3 defers creation to first backfill run; dev CI never
+  runs a backfill, so the hook `CREATE TABLE IF NOT EXISTS ... LIKE
+  raw_gharchive_events` in dev only). Long-term cleaner: declare the
+  twin in Terraform for both dev and prod (both must have schema for
+  unit tests at cutover time, before the first real backfill). The
+  hook can then be deleted. Scope for a follow-up PR; the current
+  hook is a dev-CI workaround, not a load-bearing production
+  mechanism.
+
 ## Docs cleanups
 
 - [ ] **`data_contract.md` §4.2 materialization bullet says `stg_events`

@@ -8,6 +8,25 @@ version: "0.0.0"
 profile: oss_pulse
 config-version: 2
 
+# Dev-only: materialize an empty `raw_gharchive_events_backfill` so
+# dbt unit tests can compile `stg_events` without the real ingest
+# ever having created the twin (ADR 0003 §3 defers its creation to
+# the first backfill run). dbt-bigquery 1.9.2's unit-test path calls
+# `adapter.get_columns_in_relation()` against the source relation
+# regardless of inline `data_type` hints, so the table must physically
+# exist for the staging compile to succeed. Prod unaffected — ingest
+# still creates the twin on its first backfill run there; if the
+# cutover runbook bootstraps dbt before any backfill, the equivalent
+# DDL happens there (tracked in OPEN_LOOPS).
+on-run-start:
+  - >
+    {% if target.name == 'dev' %}
+    create table if not exists
+    `{{ env_var('DBT_PROJECT') }}.{{ env_var('DBT_RAW_DATASET') }}.raw_gharchive_events_backfill`
+    like
+    `{{ env_var('DBT_PROJECT') }}.{{ env_var('DBT_RAW_DATASET') }}.raw_gharchive_events`
+    {% endif %}
+
 model-paths: ["models"]
 test-paths: ["tests"]
 seed-paths: ["seeds"]
