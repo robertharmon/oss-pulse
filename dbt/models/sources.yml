@@ -24,8 +24,12 @@ sources:
       GH Archive events landed by the ingest Cloud Run job. One row
       per public GitHub event for the UTC hour the ingest attempt
       targeted. Contract: data_contract.md §4.1.
+    # Both env vars are required — no defaults, matching DECISIONS §6
+    # fail-fast. A prod run that forgot to set DBT_RAW_DATASET would
+    # otherwise silently query `<prod-project>.osp_raw_dev` (the dev
+    # default), which doesn't exist.
     database: "{{ env_var('DBT_PROJECT') }}"
-    schema: "{{ env_var('DBT_RAW_DATASET', 'osp_raw_dev') }}"
+    schema: "{{ env_var('DBT_RAW_DATASET') }}"
     loaded_at_field: ingested_at
     freshness:
       # Scheduler fires at :15; a healthy hour lands within ~2h. ADR
@@ -81,6 +85,10 @@ sources:
           it; the author drops it once every backfilled day has built
           and balanced. `stg_events` reads this ∪ the main table so a
           backfill day lands in the fact + marts via the same path.
-        # Column schema is identical; repeating it would drift. Tests
-        # on the main table above are the contract — a schema change
-        # must land both places in one PR (B11 contract-diff verifier).
+        # No column tests here — BigQuery's `REQUIRED` schema on the
+        # backfill table (set by the ingest load job, same REQUIRED
+        # columns as `raw_gharchive_events`) is the runtime null
+        # guard. If a future dbt-only migration ever creates the
+        # table as NULLABLE, this defence-in-depth gap would matter;
+        # the B11 contract-diff verifier (M4) catches column-level
+        # drift between the two source entries, but not nullability.

@@ -36,5 +36,9 @@ seeds:
     # cost_model §10 labels on every billable op — seed loads bill the
     # 10 MB per-query minimum for the staging DDL dbt emits.
     +labels:
+      # OSP_ENV is required — no default, matching DECISIONS §6 and
+      # DBT_RAW_DATASET's fail-fast posture above. A bare `env=`
+      # label would make prod and dev runs indistinguishable in
+      # billing.
       component: dbt
-      env: "{{ env_var('OSP_ENV', 'dev') }}"
+      env: "{{ env_var('OSP_ENV') }}"
