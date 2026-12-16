@@ -39,17 +39,23 @@ Status markers:
   reads that var. Lands with the daily-build-scheduling PR before
   cutover.
 
-- [ ] **`raw_gharchive_events_backfill` only exists via an `on-run-start`
-  DDL hook in `dbt_project.yml`.** Added 2026-12-16 as the pragmatic
-  fix for dbt-bigquery's unit-test compile needing the twin to exist
-  (ADR 0003 §3 defers creation to first backfill run; dev CI never
-  runs a backfill, so the hook `CREATE TABLE IF NOT EXISTS ... LIKE
-  raw_gharchive_events` in dev only). Long-term cleaner: declare the
-  twin in Terraform for both dev and prod (both must have schema for
-  unit tests at cutover time, before the first real backfill). The
-  hook can then be deleted. Scope for a follow-up PR; the current
-  hook is a dev-CI workaround, not a load-bearing production
-  mechanism.
+- [ ] **Two dev-only `on-run-start` CREATE TABLE IF NOT EXISTS hooks
+  in `dbt_project.yml` paper over missing tables at cutover time.**
+  Added 2026-12-16 (backfill twin) and extended 2026-12-16 (language
+  cache) as the pragmatic fix for dbt-bigquery's unit-test compile
+  needing the sources to exist:
+  - `raw_gharchive_events_backfill` — ADR 0003 §3 defers creation to
+    the first backfill run; `CREATE TABLE IF NOT EXISTS ... LIKE
+    raw_gharchive_events`.
+  - `repo_primary_language` — ADR 0006 §4 says the osp-language-prod
+    job creates it via CREATE OR REPLACE; dev CI never runs the
+    lookup, so an explicit column-typed CREATE mirrors contract §5.7.
+  Both are dev-guarded (`target.name == 'dev'`). Long-term cleaner:
+  declare BOTH tables in Terraform for both dev and prod. The cutover
+  runbook needs an equivalent bootstrap step in prod before the first
+  dbt build (otherwise `dim_repos`'s LEFT JOIN against the cache
+  source fails to compile, same symptom as last PR's backfill-twin
+  gap). Hooks get deleted when Terraform owns the schemas.
 
 ## Docs cleanups
 
