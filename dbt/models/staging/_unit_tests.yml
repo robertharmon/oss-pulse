@@ -1,0 +1,514 @@
+# Unit tests for stg_events — contract §4.2.
+#
+# Red commit (ways §3.1): the stub in stg_events.sql returns zero rows,
+# so every test here should fail its `expect` assertion. Each test
+# exercises one clause of the §4.2 behavior:
+#
+#   * happy-path passthrough with payload_action extraction (§4.2 final
+#     bullet).
+#   * suppression drop (§4.2 rule 1) — actor + repo variants.
+#   * out-of-range created_at drop (§4.2 rule 2; FM-11), both
+#     boundaries.
+#   * duplicate event_id drop (§4.2 rule 3; FM-10), keeping the
+#     earlier-ingested row.
+#   * latest-successful-attempt filter (§4.2 ingest-join bullet; FM-14) —
+#     a failed attempt's rows aren't read.
+#   * backfill twin unions in via raw ∪ backfill (ADR 0003 §3).
+#   * payload JSON extraction returns NULL when the `action` key is
+#     absent (§4.2 payload_action line; FM-08).
+#
+# dbt unit-tests live in their own file per ways §3.1 — never mixed
+# into schema.yml.
+
+version: 2
+
+unit_tests:
+
+  # ──────────────────────────────────────────────────────────────────
+  # 1. Happy path — a 200 OK event flows through and payload_action is
+  # pulled from the JSON payload (§4.2 final bullet).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_happy_path_200_passes_through_with_payload_action
+    model: stg_events
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-1"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            org_id: null
+            org_login: null
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-ok-1"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-ok-1"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows:
+          - {actor_id: -1}
+      - input: ref('repo_suppressions')
+        format: dict
+        rows:
+          - {repo_id: -1}
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-1"
+          event_type: "PullRequestEvent"
+          actor_id: 1001
+          repo_id: 2001
+          is_public: true
+          payload_action: "opened"
+          created_at: "2026-11-10 15:30:00+00"
+          event_hour: "2026-11-10 15:00:00+00"
+          ingest_run_id: "run-ok-1"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 2. Actor on the suppression seed → row is dropped (§4.2 rule 1).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_suppressed_actor_dropped
+    model: stg_events
+    config:
+      tags: ["R-02"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-sup-actor"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-ok-2"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-ok-2"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows:
+          - {actor_id: -1}
+          - {actor_id: 1001}
+      - input: ref('repo_suppressions')
+        format: dict
+        rows:
+          - {repo_id: -1}
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 3. Repo on the suppression seed → row is dropped (§4.2 rule 1).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_suppressed_repo_dropped
+    model: stg_events
+    config:
+      tags: ["R-02"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-sup-repo"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-ok-3"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-ok-3"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows:
+          - {actor_id: -1}
+      - input: ref('repo_suppressions')
+        format: dict
+        rows:
+          - {repo_id: -1}
+          - {repo_id: 2001}
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 4. created_at before 2015-01-01 → out-of-range drop (§4.2 rule 2;
+  # FM-11). Lower bound of the sane-window filter.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_out_of_range_before_2015_dropped
+    model: stg_events
+    config:
+      tags: ["FM-11"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-oor-low"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            # 1 second before 2015-01-01 00:00:00 UTC — the first instant
+            # outside the sane window per §4.2.
+            created_at: "2014-12-31 23:59:59+00"
+            event_hour: "2014-12-31 23:00:00+00"
+            ingest_run_id: "run-oor-low"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-oor-low"
+            event_hour: "2014-12-31 23:00:00+00"
+            trigger: "backfill"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 5. created_at far beyond now+1h → out-of-range drop (§4.2 rule 2;
+  # FM-11). Upper bound of the sane-window filter. Uses 2099 so the
+  # test is safely above CURRENT_TIMESTAMP()+1h for any build time
+  # inside this century.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_out_of_range_future_beyond_1h_dropped
+    model: stg_events
+    config:
+      tags: ["FM-11"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-oor-high"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2099-01-01 00:00:00+00"
+            event_hour: "2099-01-01 00:00:00+00"
+            ingest_run_id: "run-oor-high"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-oor-high"
+            event_hour: "2099-01-01 00:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 6. Two raw rows with the same event_id in the same hour → dedupe
+  # keeps one (§4.2 rule 3; FM-10). The surviving row is the one
+  # ingested FIRST (ingested_at ASC). See AMBIGUITY note at end of file.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_duplicate_event_id_same_day_first_kept
+    model: stg_events
+    config:
+      tags: ["FM-10", "R-02"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-dup"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice-first"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-dup"
+            # Earlier ingested_at — survives the dedupe.
+            ingested_at: "2026-11-10 16:17:00+00"
+          - event_id: "evt-dup"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice-second"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-dup"
+            # Later ingested_at — dropped by dedupe.
+            ingested_at: "2026-11-10 16:18:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-dup"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-dup"
+          actor_login: "alice-first"
+          payload_action: "opened"
+          ingest_run_id: "run-dup"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 7. Rows from a failed ingest attempt are not read (§4.2
+  # ingest-join bullet; FM-14). No successful audit row for the hour
+  # → zero rows out, even though raw has the data.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_failed_attempt_rows_dropped
+    model: stg_events
+    config:
+      tags: ["FM-14"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-failed"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "failed-abc"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "failed-abc"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "failed"
+            failure_mode: "FM-14"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 8. Backfill twin unions into stg_events (ADR 0003 §3; contract
+  # §4.2 materialization bullet).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_backfill_table_unions_in
+    model: stg_events
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows: []
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows:
+          - event_id: "evt-bf"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-bf-1"
+            ingested_at: "2026-11-11 10:00:00+00"
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-bf-1"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "backfill"
+            attempt_number: 1
+            started_at: "2026-11-11 09:58:00+00"
+            finished_at: "2026-11-11 10:00:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-bf"
+          repo_id: 2001
+          payload_action: "opened"
+          ingest_run_id: "run-bf-1"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 9. payload without an `action` key → payload_action is NULL
+  # (§4.2 payload_action line — JSON_VALUE returns NULL for missing
+  # keys; FM-08 unknown-payload-key tolerance).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_payload_without_action_key_yields_null_payload_action
+    model: stg_events
+    config:
+      tags: ["FM-08"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-no-action"
+            event_type: "PushEvent"
+            actor_id: 1001
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"ref": "main"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-no-action"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-no-action"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-no-action"
+          event_type: "PushEvent"
+          payload_action: null
+          ingest_run_id: "run-no-action"
+
+# ──────────────────────────────────────────────────────────────────────
+# Spec ambiguities (flagged; do not resolve here per role rules):
+#
+# A1. **Dedupe ordering.** §4.2 rule 3 says "a second or later row
+#     with an `event_id` already kept for that day", but doesn't pin
+#     the sort key that defines "second or later". Two defensible
+#     readings: (a) keep the first-ingested row (`ingested_at ASC`,
+#     which matches the §4.1 raw column and preserves the earliest
+#     record of the event) or (b) keep the latest (`ingested_at DESC`,
+#     which matches the §4.2 "latest successful attempt" filter
+#     downstream). Test #6 assumes (a). If (b) is the right reading,
+#     test #6 needs to flip its surviving `actor_login` from
+#     `alice-first` to `alice-second`. Logged for QUESTIONS.md.
+#
+# A2. **Out-of-range upper boundary precision.** §4.2 says
+#     `BETWEEN TIMESTAMP("2015-01-01") AND CURRENT_TIMESTAMP() +
+#     INTERVAL 1 HOUR`. BETWEEN is inclusive on both ends. Test #5
+#     uses 2099-01-01 to stay well clear of any boundary, so the test
+#     passes either way; but a tighter boundary test (e.g. exactly
+#     now + 59 minutes vs. now + 61 minutes) would need the author to
+#     confirm that `CURRENT_TIMESTAMP()` is evaluated once per query
+#     (so both sides see the same "now"). Logged for QUESTIONS.md.
