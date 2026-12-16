@@ -11,10 +11,19 @@
 -- level (cost_model §7) — a scheduled full refresh would scan
 -- 400 days.
 --
--- **Stub.** Emits one canary row (`event_id='stub-canary'`,
--- `event_type='WatchEvent'` — whitelist, so schema tests pass; all
--- flags FALSE) so unit tests fail against the stub rather than
--- vacuously passing. Green commit replaces with real logic.
+-- **No is_incremental() filter yet.** The daily build's "yesterday +
+-- up to 4 catch-up days" selection (ADR 0003 §3) is wired by a var
+-- in a follow-up PR; until then every build scans all of stg_events
+-- (empty in dev CI; tiny volumes in early prod). Captured in OPEN_LOOPS.
+--
+-- Null handling: `event_type` is REQUIRED in `stg_events` (contract
+-- §4.1 + §4.2), so `event_type = <literal>` is always TRUE or FALSE.
+-- `payload_action` is nullable, so `AND payload_action = <literal>`
+-- can evaluate to NULL — each PR/Issue flag wraps the AND in
+-- `COALESCE(..., FALSE)` so a null action lands as FALSE (not NULL).
+-- Matches the "BOOL + one-flag-TRUE-per-row" contract reading;
+-- spec ambiguity A1 (from `_unit_tests.yml`) tracks the question
+-- of whether contract §5.1 wants to spell this out.
 
 {{ config(
     materialized='incremental',
@@ -29,16 +38,27 @@
 ) }}
 
 select
-    cast('stub-canary' as string) as event_id
-    , cast('WatchEvent' as string) as event_type
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as event_hour
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as created_at
-    , cast(0 as int64) as actor_id
-    , cast(0 as int64) as repo_id
-    , cast(false as bool) as is_star
-    , cast(false as bool) as is_pr_opened
-    , cast(false as bool) as is_pr_merged
-    , cast(false as bool) as is_pr_closed_unmerged
-    , cast(false as bool) as is_issue_opened
-    , cast(false as bool) as is_issue_closed
-    , cast(false as bool) as is_fork
+    event_id
+    , event_type
+    , event_hour
+    , created_at
+    , actor_id
+    , repo_id
+    , event_type = 'WatchEvent' as is_star
+    , coalesce(
+        event_type = 'PullRequestEvent' and payload_action = 'opened', false
+    ) as is_pr_opened
+    , coalesce(
+        event_type = 'PullRequestEvent' and payload_action = 'merged', false
+    ) as is_pr_merged
+    , coalesce(
+        event_type = 'PullRequestEvent' and payload_action = 'closed', false
+    ) as is_pr_closed_unmerged
+    , coalesce(
+        event_type = 'IssuesEvent' and payload_action = 'opened', false
+    ) as is_issue_opened
+    , coalesce(
+        event_type = 'IssuesEvent' and payload_action = 'closed', false
+    ) as is_issue_closed
+    , event_type = 'ForkEvent' as is_fork
+from {{ ref('stg_events') }}
