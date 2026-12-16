@@ -1,16 +1,48 @@
 -- mart_language_share — contract §5.4.
--- Per (month, language): count of distinct PR-touching contributors, the
--- month-wide denominator, and share_pct = distinct / total * 100.
--- NULL primary_language groups as `(unknown)`. Share-sums per month can
--- exceed 100% because an actor can touch multiple languages.
+-- Per (month, language): count of distinct PR-touching contributors,
+-- the month-wide distinct-actor denominator, and share_pct.
 --
--- **Stub.** One canary row; green commit replaces.
+-- "PR-touching" = any `is_pr_opened` or `is_pr_merged` event.
+-- NULL `primary_language` buckets as `'(unknown)'`. Shares across
+-- languages can exceed 100% because one actor can touch repos in
+-- multiple languages.
 
 {{ config(materialized='table') }}
 
+with pr_events as (
+    select
+        f.actor_id
+        , date_trunc(date(f.event_hour), month) as month
+        , coalesce(r.primary_language, '(unknown)') as language
+    from {{ ref('fct_events') }} as f
+    left join {{ ref('dim_repos') }} as r on f.repo_id = r.repo_id
+    where f.is_pr_opened or f.is_pr_merged
+)
+
+, per_lang as (
+    select
+        month
+        , language
+        , count(distinct actor_id) as distinct_contributors
+    from pr_events
+    group by month, language
+)
+
+, per_month as (
+    select
+        month
+        , count(distinct actor_id) as total_contributors_this_month
+    from pr_events
+    group by month
+)
+
 select
-    cast(date '2026-12-01' as date) as month
-    , cast('(unknown)' as string) as language
-    , cast(0 as int64) as distinct_contributors
-    , cast(0 as int64) as total_contributors_this_month
-    , cast(0.0 as float64) as share_pct
+    pl.month
+    , pl.language
+    , pl.distinct_contributors
+    , pm.total_contributors_this_month
+    , safe_divide(
+        pl.distinct_contributors * 100.0, pm.total_contributors_this_month
+    ) as share_pct
+from per_lang as pl
+inner join per_month as pm on pl.month = pm.month
