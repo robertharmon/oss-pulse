@@ -76,3 +76,39 @@ models:
         data_tests: [not_null]
       - name: ingested_at
         data_tests: [not_null]
+
+  - name: stg_repos
+    description: >
+      One row per unique `repo_id` seen in `stg_events` (contract §4.4).
+      Natural key `repo_name` picked from the latest-seen row per
+      `repo_id`. Exists so `dim_repos` doesn't scan raw directly.
+    columns:
+      - name: repo_id
+        description: Primary key.
+        data_tests: [not_null, unique]
+      - name: repo_name
+        description: >
+          Latest-seen `owner/name` for this `repo_id`. Nullable — raw
+          rows with NULL `repo_name` can still contribute.
+      - name: first_seen_at
+        description: Min `created_at` across all `stg_events` rows for this repo.
+        data_tests: [not_null]
+      - name: last_seen_at
+        description: Max `created_at` across all `stg_events` rows for this repo.
+        data_tests: [not_null]
+
+  - name: stg_actors
+    description: >
+      One row per unique `actor_id` seen in `stg_events` (contract §4.4).
+      Natural key `actor_login` picked from the latest-seen row per
+      `actor_id`. Exists so `dim_actors` doesn't scan raw directly.
+    columns:
+      - name: actor_id
+        description: Primary key.
+        data_tests: [not_null, unique]
+      - name: actor_login
+        description: Latest-seen login for this `actor_id`. Nullable.
+      - name: first_seen_at
+        data_tests: [not_null]
+      - name: last_seen_at
+        data_tests: [not_null]
