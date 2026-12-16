@@ -161,3 +161,41 @@ sources:
               - not_null
               - accepted_values:
                   values: [success, missing, failed]
+
+  - name: analytics
+    description: >
+      Non-dbt tables that live in `osp_analytics_<env>` but are
+      written by dedicated Cloud Run jobs. Currently just the
+      language-lookup cache (ADR 0006, contract §5.7). dbt reads
+      these as sources — nothing other than their owning job writes
+      them.
+    database: "{{ env_var('DBT_PROJECT') }}"
+    schema: "{{ env_var('DBT_DATASET') }}"
+
+    tables:
+      - name: repo_primary_language
+        description: >
+          Cache populated by osp-language-prod. One row per `repo_id`;
+          `primary_language` is NULL for 404 / rate-limited / not-yet-
+          fetched repos. `dim_repos` LEFT JOINs this on `repo_id` and
+          passes `primary_language` through (contract §5.7).
+        # Column data_types declared so unit tests can resolve the
+        # schema without hitting a live warehouse table — same reason
+        # as the backfill twin (see `raw_gharchive_events_backfill`
+        # above). An on-run-start hook creates the table in dev if
+        # it doesn't exist (the lookup job never runs in dev CI).
+        columns:
+          - name: repo_id
+            data_type: int64
+            data_tests: [not_null, unique]
+          - name: primary_language
+            data_type: string
+          - name: fetched_at
+            data_type: timestamp
+            data_tests: [not_null]
+          - name: http_status
+            data_type: int64
+            data_tests: [not_null]
+          - name: not_found
+            data_type: bool
+            data_tests: [not_null]

@@ -26,6 +26,23 @@ on-run-start:
     like
     `{{ env_var('DBT_PROJECT') }}.{{ env_var('DBT_RAW_DATASET') }}.raw_gharchive_events`
     {% endif %}
+  # Dev-only: materialize an empty `repo_primary_language` cache table
+  # so `dim_repos`'s LEFT JOIN against the `analytics.repo_primary_language`
+  # source can resolve its schema in unit-test compile. Prod: the
+  # `osp-language-prod` Cloud Run job creates and overwrites this
+  # table via its CREATE OR REPLACE swap (ADR 0006 §4). Schema mirrors
+  # contract §5.7.
+  - >
+    {% if target.name == 'dev' %}
+    create table if not exists
+    `{{ env_var('DBT_PROJECT') }}.{{ env_var('DBT_DATASET') }}.repo_primary_language` (
+        repo_id int64 not null,
+        primary_language string,
+        fetched_at timestamp not null,
+        http_status int64 not null,
+        not_found bool not null
+    )
+    {% endif %}
 
 model-paths: ["models"]
 test-paths: ["tests"]
