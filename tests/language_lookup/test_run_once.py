@@ -6,7 +6,10 @@ Covers the weekly one-execution contract described in
 - ``RunReport`` shape (``outcome``, ``repos_attempted``, ``repos_cached``,
   ``repos_skipped``, ``merged_row_count``, ``started_at``, ``finished_at``).
 - BQ call sequence: ``fetch_repo_set_since`` → ``fetch_existing_cache`` →
-  ``load_cache_rows`` → ``swap_staging_to_cache`` → ``drop_table`` once each.
+  ``drop_table`` → ``load_cache_rows`` → ``swap_staging_to_cache`` →
+  ``drop_table`` (drop runs twice: defensive clear before load, cleanup
+  after swap — see OPEN_LOOPS "Language-lookup orchestrator doesn't drop
+  staging at start").
 - ``cutoff`` passed to ``fetch_repo_set_since`` == ``now - timedelta(
   days=config.cutoff_days)`` (ADR 0006 §3 "Repo set source").
 - Priority order follows ``cache.prioritize`` (ADR 0006 §3).
@@ -256,9 +259,13 @@ def test_report_shape_fields_populated() -> None:
     assert report.finished_at >= report.started_at
 
 
-def test_bq_call_sequence_each_once_in_order() -> None:
-    # One candidate with a cacheable (200) response → the full five-call
-    # sequence runs, each exactly once, in the documented order.
+def test_bq_call_sequence_includes_drop_at_start_and_end() -> None:
+    # One candidate with a cacheable (200) response → the full six-call
+    # sequence runs, in the documented order. The orchestrator drops the
+    # staging table BEFORE loading it (defensive cleanup of any stale
+    # table left by a prior crashed run between load_cache_rows and the
+    # final drop_table — see OPEN_LOOPS "Language-lookup orchestrator
+    # doesn't drop staging at start") and AGAIN after the swap.
     bq = FakeBQClient(candidate_set={100})
     gh = FakeGitHubFetcher(
         responses_by_repo_id={100: (200, _ratelimit_headers(), _body_200("Go"))}
@@ -272,6 +279,57 @@ def test_bq_call_sequence_each_once_in_order() -> None:
     assert bq.call_log == [
         "fetch_repo_set_since",
         "fetch_existing_cache",
+        "drop_table",
+        "load_cache_rows",
+        "swap_staging_to_cache",
+        "drop_table",
+    ]
+
+
+def test_drop_staging_called_at_start_before_load() -> None:
+    # Pins the OPEN_LOOPS fix: a prior prod run that crashed between
+    # load_cache_rows (WRITE_APPEND) and the final drop_table leaves a
+    # stale staging table. The next run's WRITE_APPEND would then stack
+    # the new merged rows on top of the stale ones, and the CREATE OR
+    # REPLACE TABLE ... AS SELECT * FROM __staging swap would ship
+    # duplicates — violating data_contract.md §5.7's one-row-per-repo_id
+    # grain. The orchestrator must therefore drop staging BEFORE loading
+    # it (drop_table is DROP TABLE IF EXISTS, so idempotent on a fresh
+    # run) in addition to the post-swap cleanup drop.
+    bq = FakeBQClient(candidate_set={100})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={100: (200, _ratelimit_headers(), _body_200("Python"))}
+    )
+
+    report = _call_run_once(bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert bq.call_log.count("drop_table") == 2, (
+        f"expected drop_table exactly twice (once at start, once after"
+        f" swap); got call_log={bq.call_log!r}"
+    )
+    first_drop_idx = bq.call_log.index("drop_table")
+    load_idx = bq.call_log.index("load_cache_rows")
+    swap_idx = bq.call_log.index("swap_staging_to_cache")
+    # Second drop_table is the one AFTER the first; find it by searching
+    # from after the first.
+    last_drop_idx = bq.call_log.index("drop_table", first_drop_idx + 1)
+    assert first_drop_idx < load_idx, (
+        f"first drop_table must precede load_cache_rows;"
+        f" first_drop_idx={first_drop_idx}, load_idx={load_idx},"
+        f" call_log={bq.call_log!r}"
+    )
+    assert last_drop_idx > swap_idx, (
+        f"second drop_table must follow swap_staging_to_cache;"
+        f" last_drop_idx={last_drop_idx}, swap_idx={swap_idx},"
+        f" call_log={bq.call_log!r}"
+    )
+    assert bq.call_log == [
+        "fetch_repo_set_since",
+        "fetch_existing_cache",
+        "drop_table",
         "load_cache_rows",
         "swap_staging_to_cache",
         "drop_table",
@@ -858,10 +916,12 @@ def test_task_timeout_break_sets_outcome_and_pending_count() -> None:
     assert report.repos_pending == 3
     assert report.repos_attempted + report.repos_pending == 5
     # Staging write + swap + drop still run — untouched existing rows
-    # (none here) and the two new rows land atomically.
+    # (none here) and the two new rows land atomically. drop_table runs
+    # twice: once before load (defensive clear of any stale staging) and
+    # once after swap (cleanup).
     assert bq.call_log.count("load_cache_rows") == 1
     assert bq.call_log.count("swap_staging_to_cache") == 1
-    assert bq.call_log.count("drop_table") == 1
+    assert bq.call_log.count("drop_table") == 2
     # Only the first 2 repos (sorted) got fetched.
     assert gh.calls == [100, 200]
 
@@ -951,10 +1011,12 @@ def test_three_consecutive_429s_exit_cleanly_as_rate_limited() -> None:
         f"loop should have stopped before the 4th repo; got {gh.calls!r}"
     )
     # Swap + drop still run per ADR 0006 §5 ("the swap / drop still run
-    # so untouched existing rows carry forward via the merge").
+    # so untouched existing rows carry forward via the merge"). drop_table
+    # runs twice: once before load (defensive clear of any stale staging)
+    # and once after swap (cleanup).
     assert bq.call_log.count("load_cache_rows") == 1
     assert bq.call_log.count("swap_staging_to_cache") == 1
-    assert bq.call_log.count("drop_table") == 1
+    assert bq.call_log.count("drop_table") == 2
 
 
 def test_non_429_response_resets_the_429_streak() -> None:
