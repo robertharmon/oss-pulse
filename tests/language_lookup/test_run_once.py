@@ -700,8 +700,25 @@ def test_pacing_sleeps_once_when_remaining_at_threshold() -> None:
         }
     )
     clock = FakeClock(current=_NOW)
+    # Budget far larger than the pacing sleep so the sleep-driven jump in
+    # ``clock.current`` can't trip the task-timeout break on the next
+    # iteration (default 3600s budget + 300s grace gives a 3300s cutoff
+    # the 3602s post-sleep elapsed would cross). 24h budget with the same
+    # 300s grace keeps the cutoff comfortably above the sleep target so
+    # this test isolates pacing from timeout behavior.
+    cfg = RunConfig(
+        source_fqn=_SOURCE_FQN,
+        cache_fqn=_CACHE_FQN,
+        staging_fqn=_STAGING_FQN,
+        labels=dict(_LABELS),
+        cutoff_days=90,
+        task_budget_seconds=24 * 3600,
+        timeout_grace_seconds=300,
+    )
 
-    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+    report = _call_run_once_with_clock(
+        clock=clock, config=cfg, bq_client=bq, github_fetcher=gh
+    )
 
     assert isinstance(report, RunReport), (
         "run_language_once stub should return a RunReport; got None"
@@ -710,6 +727,13 @@ def test_pacing_sleeps_once_when_remaining_at_threshold() -> None:
         f"expected one sleep to {expected_target!r} after the remaining=50"
         f" response; got {clock.sleep_calls!r}"
     )
+    # Pin the run completed normally — the pacing sleep didn't accidentally
+    # push the loop past the task-budget cutoff and surface as timed_out.
+    assert report.outcome == "success", (
+        f"expected outcome='success' with 24h budget; got {report.outcome!r}"
+    )
+    assert report.repos_attempted == 2
+    assert report.repos_cached == 2
 
 
 def test_pacing_does_not_sleep_when_remaining_above_threshold() -> None:
@@ -739,6 +763,48 @@ def test_pacing_does_not_sleep_when_remaining_above_threshold() -> None:
     assert len(clock.now_calls) > 0, (
         "orchestrator should consult clock.now() when a clock is provided"
     )
+
+
+def test_429_response_does_not_trigger_primary_reset_pacing_sleep() -> None:
+    # ADR 0006 §5 FM-16: a 429 (secondary rate-limit) gets exponential
+    # backoff — NOT a sleep driven by the primary ``X-RateLimit-Reset``
+    # header. Even when ``remaining`` is at/below the pacing threshold,
+    # the orchestrator must skip the pacing block on a 429 response.
+    #
+    # Setup: 3 candidates all returning 429 with remaining=50 (below the
+    # should_pause threshold). Default config → 3-strike bailout fires on
+    # iter 3 with outcome='rate_limited'. If the pacing block ran on any
+    # of the pre-break iterations the sleep_calls list would be non-empty.
+    bq = FakeBQClient(candidate_set={100, 200, 300})
+    low_headers = _ratelimit_headers(remaining=50)
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            100: (429, low_headers, b""),
+            200: (429, low_headers, b""),
+            300: (429, low_headers, b""),
+        }
+    )
+    clock = FakeClock(current=_NOW)
+
+    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    # The load-bearing assertion: no pacing sleep ever recorded, despite
+    # remaining=50 on every response. 429 takes the exponential-backoff
+    # path, not the primary-reset pacing path.
+    assert clock.sleep_calls == [], (
+        f"429 responses must not drive a primary-reset pacing sleep;"
+        f" got {clock.sleep_calls!r}"
+    )
+    # Pin the surrounding behavior so a future impl that short-circuits
+    # 429 before incrementing the streak also fails this test.
+    assert report.outcome == "rate_limited", (
+        f"expected outcome='rate_limited' after 3 consecutive 429s;"
+        f" got {report.outcome!r}"
+    )
+    assert report.repos_attempted == 3
 
 
 # -----------------------------------------------------------------------------
