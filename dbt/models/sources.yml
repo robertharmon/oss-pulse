@@ -1,21 +1,15 @@
 # Source declarations for dbt: the raw-layer tables the ingest Cloud
 # Run job writes, that dbt reads. `database` is env-driven via
 # DBT_PROJECT (same var as profiles.yml); `schema` is env-driven via
-# DBT_RAW_DATASET so the source can point at `osp_raw_<env>` while the
+# DBT_RAW_DATASET so sources can point at `osp_raw_<env>` while the
 # profile's default dataset stays at `osp_analytics_<env>` for model
 # materialization (data_contract.md §4.2 — staging writes to
 # analytics, not raw).
 #
-# Column metadata and `not_null` tests mirror the contract's §4.1
-# schema — every column marked REQUIRED there gets a not_null test
-# here, so a drift between the ingest pyarrow schema and dbt's
-# expectations shows up as a build failure rather than a silent
-# downstream nulling.
-#
-# The source `freshness` block is read by `dbt source freshness`
-# (invoked daily by the build job; ADR 0003 §3) — not by
-# `dbt build`, so adding it doesn't block the walking-skeleton CI
-# run when the dev raw table is empty.
+# Column metadata and `not_null` tests mirror the contract's §4.1 / §4.5
+# schemas — every REQUIRED column gets a not_null test here, so a drift
+# between the ingest pyarrow/BQ schema and dbt's expectations shows up
+# as a build failure rather than silent downstream nulling.
 version: 2
 
 sources:
@@ -85,10 +79,85 @@ sources:
           it; the author drops it once every backfilled day has built
           and balanced. `stg_events` reads this ∪ the main table so a
           backfill day lands in the fact + marts via the same path.
-        # No column tests here — BigQuery's `REQUIRED` schema on the
-        # backfill table (set by the ingest load job, same REQUIRED
-        # columns as `raw_gharchive_events`) is the runtime null
-        # guard. If a future dbt-only migration ever creates the
-        # table as NULLABLE, this defence-in-depth gap would matter;
-        # the B11 contract-diff verifier (M4) catches column-level
-        # drift between the two source entries, but not nullability.
+        # Column `data_type`s are declared so dbt unit tests can mock
+        # this source without introspecting a live warehouse table.
+        # The backfill twin doesn't exist in dev — ADR 0003 §3 defers
+        # its creation to the first backfill run — so introspection
+        # fails CI. The explicit types here, mirroring data_contract.md
+        # §4.1, give dbt the schema statically.
+        #
+        # No `data_tests` — BigQuery's `REQUIRED` schema on the
+        # backfill table (same REQUIRED columns as
+        # `raw_gharchive_events`, set by the ingest load job) is the
+        # runtime null guard. A future dbt-only migration that
+        # created the table as NULLABLE would widen this gap; the B11
+        # contract-diff verifier (M4) catches column-level drift
+        # between the two source entries, but not nullability.
+        columns:
+          - name: event_id
+            data_type: string
+          - name: event_type
+            data_type: string
+          - name: actor_id
+            data_type: int64
+          - name: actor_login
+            data_type: string
+          - name: repo_id
+            data_type: int64
+          - name: repo_name
+            data_type: string
+          - name: org_id
+            data_type: int64
+          - name: org_login
+            data_type: string
+          - name: is_public
+            data_type: bool
+          - name: payload
+            data_type: string
+          - name: created_at
+            data_type: timestamp
+          - name: event_hour
+            data_type: timestamp
+          - name: ingest_run_id
+            data_type: string
+          - name: ingested_at
+            data_type: timestamp
+
+  - name: ingest
+    description: >
+      Ingest's audit table — one row per attempt per hour, written by
+      the ingest Cloud Run job's load-job append path (contract §4.5,
+      DECISIONS §6 fail-fast). `stg_events` joins on `ingest_run_id`
+      to pick each hour's latest successful attempt; dbt reconciliation
+      tests (R-01, R-07) use it to balance lines_read / parquet_rows /
+      rows_loaded.
+    database: "{{ env_var('DBT_PROJECT') }}"
+    schema: "{{ env_var('DBT_RAW_DATASET') }}"
+
+    tables:
+      - name: raw_ingest_audit
+        description: >
+          Contract §4.5. Primary-key `ingest_run_id`; `outcome` ∈
+          {success, missing, failed}; `trigger` ∈ {schedule, replay,
+          backfill}.
+        columns:
+          - name: ingest_run_id
+            data_tests: [not_null, unique]
+          - name: event_hour
+            data_tests: [not_null]
+          - name: trigger
+            data_tests:
+              - not_null
+              - accepted_values:
+                  values: [schedule, replay, backfill]
+          - name: attempt_number
+            data_tests: [not_null]
+          - name: started_at
+            data_tests: [not_null]
+          - name: finished_at
+            data_tests: [not_null]
+          - name: outcome
+            data_tests:
+              - not_null
+              - accepted_values:
+                  values: [success, missing, failed]

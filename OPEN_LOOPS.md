@@ -28,6 +28,34 @@ Status markers:
 
 ## Code cleanups
 
+- [ ] **`raw_gharchive_events_backfill` only exists via an `on-run-start`
+  DDL hook in `dbt_project.yml`.** Added 2026-12-16 as the pragmatic
+  fix for dbt-bigquery's unit-test compile needing the twin to exist
+  (ADR 0003 §3 defers creation to first backfill run; dev CI never
+  runs a backfill, so the hook `CREATE TABLE IF NOT EXISTS ... LIKE
+  raw_gharchive_events` in dev only). Long-term cleaner: declare the
+  twin in Terraform for both dev and prod (both must have schema for
+  unit tests at cutover time, before the first real backfill). The
+  hook can then be deleted. Scope for a follow-up PR; the current
+  hook is a dev-CI workaround, not a load-bearing production
+  mechanism.
+
+## Docs cleanups
+
+- [ ] **`data_contract.md` §4.2 materialization bullet says `stg_events`
+  dedupe partitions by `(event_hour, event_id)`, but rule 3 of the
+  same section says "already kept for that day" and the shipped
+  `stg_events.sql` partitions by `(date(created_at), event_id)`.**
+  Surfaced in PR N's reviewer round (2026-12-16). The per-day scope is
+  the correct one (and the one the unit tests pin, including
+  `test_duplicate_cross_hour_same_day_deduped`); the materialization
+  paragraph is the stale text. Update §4.2's materialization bullet to
+  describe the per-day partition and the FM-09 reason it's practically
+  equivalent to per-hour, so a future reader doesn't get whiplash.
+  Docs-only fix.
+
+## Code cleanups
+
 - [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
   gymnastics when a signature-widening touches both a non-test file and
   its tests in different commits.** Surfaced in PR #153 (M4 b bq_io
