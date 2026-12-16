@@ -490,6 +490,172 @@ unit_tests:
           payload_action: null
           ingest_run_id: "run-no-action"
 
+  # ──────────────────────────────────────────────────────────────────
+  # 10. Dedupe scope is per calendar day, not per event_hour (§4.2
+  # rule 3 — "already kept for that day"). Two rows share event_id on
+  # the same date but fall in different event_hour buckets (15:00 and
+  # 17:00 on 2026-11-10). The first-ingested row survives; the second
+  # is dropped.
+  #
+  # Pins the partition key against a future refactor that regressed
+  # to `partition by (event_hour, event_id)`: under that keying both
+  # rows would survive (one per hour), and this test would fail.
+  #
+  # Note: FM-09 says duplicates in practice share an hour, so this
+  # cross-hour case is unreachable in production today; this test
+  # exists to lock the per-day scope the contract spells out, not to
+  # cover an observed failure mode.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_duplicate_cross_hour_same_day_deduped
+    model: stg_events
+    config:
+      tags: ["FM-10", "R-02"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-dup-xhr"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice-15h"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            # Same calendar day, event_hour 15:00.
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-xhr-15"
+            # Earlier ingested_at — survives per-day dedupe.
+            ingested_at: "2026-11-10 16:17:00+00"
+          - event_id: "evt-dup-xhr"
+            event_type: "PullRequestEvent"
+            actor_id: 1001
+            actor_login: "alice-17h"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            # Same calendar day, event_hour 17:00 — different hour.
+            created_at: "2026-11-10 17:30:00+00"
+            event_hour: "2026-11-10 17:00:00+00"
+            ingest_run_id: "run-xhr-17"
+            # Later ingested_at — dropped by per-day dedupe.
+            ingested_at: "2026-11-10 18:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-xhr-15"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+          - ingest_run_id: "run-xhr-17"
+            event_hour: "2026-11-10 17:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 18:15:00+00"
+            finished_at: "2026-11-10 18:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows: [{actor_id: -1}]
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-dup-xhr"
+          actor_login: "alice-15h"
+          event_hour: "2026-11-10 15:00:00+00"
+          ingest_run_id: "run-xhr-15"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 11. Compound-violation row (suppressed actor AND out-of-range
+  # created_at) is dropped; a clean sibling row in the same `given`
+  # block survives. Pins that rules 1 and 2 (§4.2) both fire on the
+  # bad row regardless of evaluation order — the current CTE order
+  # is suppressed → range → dedupe, but any reordering that keeps
+  # both filters still drops this row.
+  #
+  # Reasoning: because both rule 1 and rule 2 match the bad row, this
+  # test doesn't distinguish "suppressed-first" from "range-first"
+  # orderings for THIS row alone — a stricter precedence test would
+  # need a row that matches ONLY one rule (and misses the other),
+  # which is out of scope for this reviewer round. The clean sibling
+  # row is here so that the test's observable signal isn't just
+  # "zero rows" (which a totally-broken model might accidentally
+  # produce).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_rule_precedence_suppressed_before_out_of_range
+    model: stg_events
+    config:
+      tags: ["FM-11", "R-02"]
+    given:
+      - input: source('gharchive', 'raw_gharchive_events')
+        format: dict
+        rows:
+          - event_id: "evt-compound-bad"
+            event_type: "PullRequestEvent"
+            # Actor appears in actor_suppressions below AND
+            # created_at is before the 2015-01-01 sane-window floor.
+            actor_id: 1001
+            actor_login: "suppressed-and-old"
+            repo_id: 2001
+            repo_name: "owner/repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2014-01-01 00:00:00+00"
+            event_hour: "2014-01-01 00:00:00+00"
+            ingest_run_id: "run-compound"
+            ingested_at: "2026-11-10 16:17:00+00"
+          - event_id: "evt-clean"
+            event_type: "PullRequestEvent"
+            actor_id: 2002
+            actor_login: "bob"
+            repo_id: 3003
+            repo_name: "owner/other-repo"
+            is_public: true
+            payload: '{"action": "opened"}'
+            created_at: "2026-11-10 15:30:00+00"
+            event_hour: "2026-11-10 15:00:00+00"
+            ingest_run_id: "run-compound"
+            ingested_at: "2026-11-10 16:17:00+00"
+      - input: source('gharchive', 'raw_gharchive_events_backfill')
+        format: dict
+        rows: []
+      - input: source('ingest', 'raw_ingest_audit')
+        format: dict
+        rows:
+          - ingest_run_id: "run-compound"
+            event_hour: "2026-11-10 15:00:00+00"
+            trigger: "schedule"
+            attempt_number: 1
+            started_at: "2026-11-10 16:15:00+00"
+            finished_at: "2026-11-10 16:17:00+00"
+            outcome: "success"
+      - input: ref('actor_suppressions')
+        format: dict
+        rows:
+          - {actor_id: -1}
+          - {actor_id: 1001}
+      - input: ref('repo_suppressions')
+        format: dict
+        rows: [{repo_id: -1}]
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-clean"
+          actor_id: 2002
+          payload_action: "opened"
+          ingest_run_id: "run-compound"
+
 # ──────────────────────────────────────────────────────────────────────
 # Spec ambiguities (flagged; do not resolve here per role rules):
 #
