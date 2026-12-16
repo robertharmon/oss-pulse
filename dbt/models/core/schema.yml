@@ -1,0 +1,54 @@
+# fct_events contract (§5.1). Not a mart but downstream marts bind
+# against this schema, so tests here are the floor.
+#
+# Note on `relationships`: contract §5.1 says the FKs point at
+# `dim_actors` / `dim_repos`. Those dims don't exist yet (next PR);
+# interim relationships point at `stg_actors` / `stg_repos`, which
+# have the same PKs by construction. Swap when the dims land.
+version: 2
+
+models:
+  - name: fct_events
+    description: >
+      Fact table over `stg_events` with event-type-specific BOOL flags.
+      Incremental, insert_overwrite on daily partitions of
+      `event_hour`; 400-day retention.
+    columns:
+      - name: event_id
+        description: Primary key (unique per contract §4.2 dedupe).
+        data_tests: [not_null, unique]
+      - name: event_type
+        data_tests: [not_null]
+      - name: event_hour
+        description: Partition key.
+        data_tests: [not_null]
+      - name: created_at
+        data_tests: [not_null]
+      - name: actor_id
+        description: FK — points at stg_actors until dim_actors lands.
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_actors')
+              field: actor_id
+      - name: repo_id
+        description: FK — points at stg_repos until dim_repos lands.
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('stg_repos')
+              field: repo_id
+      - name: is_star
+        data_tests: [not_null]
+      - name: is_pr_opened
+        data_tests: [not_null]
+      - name: is_pr_merged
+        data_tests: [not_null]
+      - name: is_pr_closed_unmerged
+        data_tests: [not_null]
+      - name: is_issue_opened
+        data_tests: [not_null]
+      - name: is_issue_closed
+        data_tests: [not_null]
+      - name: is_fork
+        data_tests: [not_null]
