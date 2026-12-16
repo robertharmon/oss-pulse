@@ -46,6 +46,7 @@ models:
       - name: distinct_contributors
         data_tests: [not_null]
       - name: total_contributors_this_month
+        data_tests: [not_null]
       - name: share_pct
         data_tests:
           - not_null
