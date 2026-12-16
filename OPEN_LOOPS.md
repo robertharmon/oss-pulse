@@ -28,6 +28,17 @@ Status markers:
 
 ## Code cleanups
 
+- [ ] **`fct_events` has no `is_incremental()` daily-partition filter.**
+  Added 2026-12-16 when `fct_events` landed. The model is configured
+  for `incremental` + `insert_overwrite` on daily `event_hour`
+  partitions (contract §5.1), but every build scans all of `stg_events`
+  because there's no `WHERE date(event_hour) IN ...` filter under
+  `{% if is_incremental() %}`. Fine at dev-CI volume (empty). The
+  daily-build runner needs to pass ADR 0003 §3's "yesterday + up to
+  4 catch-up days" set as a dbt var; the model's `where` clause
+  reads that var. Lands with the daily-build-scheduling PR before
+  cutover.
+
 - [ ] **`raw_gharchive_events_backfill` only exists via an `on-run-start`
   DDL hook in `dbt_project.yml`.** Added 2026-12-16 as the pragmatic
   fix for dbt-bigquery's unit-test compile needing the twin to exist

@@ -54,6 +54,16 @@ models:
       +labels:
         component: dbt
         env: "{{ env_var('OSP_ENV') }}"
+    # Core: fct_events (and the two dimensions when they land). Incremental
+    # by default; insert_overwrite on daily partitions per contract §5.1,
+    # §5.2. full_refresh disabled project-wide (cost_model §7) — a
+    # scheduled full refresh would scan 400 days.
+    core:
+      +materialized: incremental
+      +full_refresh: false
+      +labels:
+        component: dbt
+        env: "{{ env_var('OSP_ENV') }}"
 
 seeds:
   oss_pulse:

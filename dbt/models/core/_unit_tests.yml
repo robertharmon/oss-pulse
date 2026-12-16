@@ -1,0 +1,322 @@
+# Unit tests for fct_events — contract §5.1.
+#
+# Red commit (ways §3.1): the stub in fct_events.sql emits a single
+# canary row (`event_id='stub-canary'`, `event_type='WatchEvent'`, all
+# 7 flags FALSE), so every test here should fail its `expect`
+# assertion against the stub. Each test exercises one clause of the
+# §5.1 flag-derivation rules:
+#
+#   * `is_star`               ← event_type = 'WatchEvent'.
+#   * `is_pr_opened`          ← PullRequestEvent + payload_action='opened'.
+#   * `is_pr_merged`          ← PullRequestEvent + payload_action='merged'.
+#   * `is_pr_closed_unmerged` ← PullRequestEvent + payload_action='closed'.
+#   * `is_issue_opened`       ← IssuesEvent + payload_action='opened'.
+#   * `is_issue_closed`       ← IssuesEvent + payload_action='closed'.
+#   * `is_fork`               ← event_type = 'ForkEvent'.
+#   * Unknown-event-type path — all 7 flags FALSE, not NULL.
+#   * Null payload_action on PullRequestEvent — all 3 PR flags FALSE,
+#     not NULL (the AND would yield NULL without a cast/coalesce).
+#
+# Only one flag may be TRUE on any row; every test pins ALL 7 flag
+# columns in the `expect` row to guard that invariant and to pin the
+# "cast to BOOL / default FALSE" semantic (FALSE, not NULL).
+#
+# dbt unit-tests live in their own file per ways §3.1 — never mixed
+# into schema.yml.
+
+version: 2
+
+unit_tests:
+
+  # ──────────────────────────────────────────────────────────────────
+  # 1. WatchEvent → is_star TRUE; the other 6 flags FALSE (§5.1).
+  # Red proof: stub emits event_id='stub-canary', not 'evt-watch'; the
+  # event_id assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_watchevent_sets_is_star_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-watch"
+            event_type: "WatchEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: null
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-watch"
+          event_type: "WatchEvent"
+          is_star: true
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 2. PullRequestEvent + opened → is_pr_opened TRUE; others FALSE
+  # (§5.1 `is_pr_opened` rule).
+  # Red proof: stub event_type is 'WatchEvent', not 'PullRequestEvent';
+  # the event_type assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_pr_opened_sets_is_pr_opened_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-pr-opened"
+            event_type: "PullRequestEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: "opened"
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-pr-opened"
+          event_type: "PullRequestEvent"
+          is_star: false
+          is_pr_opened: true
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 3. PullRequestEvent + merged → is_pr_merged TRUE; others FALSE
+  # (§5.1 `is_pr_merged` rule — merged and closed are distinct actions).
+  # Red proof: stub event_type is 'WatchEvent'; event_type assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_pr_merged_sets_is_pr_merged_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-pr-merged"
+            event_type: "PullRequestEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: "merged"
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-pr-merged"
+          event_type: "PullRequestEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: true
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 4. PullRequestEvent + closed → is_pr_closed_unmerged TRUE; others
+  # FALSE (§5.1 `is_pr_closed_unmerged` rule).
+  # Red proof: stub event_type is 'WatchEvent'; event_type assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_pr_closed_sets_is_pr_closed_unmerged_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-pr-closed"
+            event_type: "PullRequestEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: "closed"
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-pr-closed"
+          event_type: "PullRequestEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: true
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 5. IssuesEvent + opened → is_issue_opened TRUE; others FALSE
+  # (§5.1 `is_issue_opened` rule).
+  # Red proof: stub event_type is 'WatchEvent'; event_type assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_issue_opened_sets_is_issue_opened_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-issue-opened"
+            event_type: "IssuesEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: "opened"
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-issue-opened"
+          event_type: "IssuesEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: true
+          is_issue_closed: false
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 6. IssuesEvent + closed → is_issue_closed TRUE; others FALSE
+  # (§5.1 `is_issue_closed` rule).
+  # Red proof: stub event_type is 'WatchEvent'; event_type assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_issue_closed_sets_is_issue_closed_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-issue-closed"
+            event_type: "IssuesEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: "closed"
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-issue-closed"
+          event_type: "IssuesEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: true
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 7. ForkEvent → is_fork TRUE; others FALSE (§5.1 `is_fork` rule).
+  # Red proof: stub event_type is 'WatchEvent' and event_id is
+  # 'stub-canary'; both assertions would fire.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_forkevent_sets_is_fork_only
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-fork"
+            event_type: "ForkEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: null
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-fork"
+          event_type: "ForkEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: true
+
+  # ──────────────────────────────────────────────────────────────────
+  # 8. event_type on the §4.3 whitelist but not covered by any of the
+  # 7 flag rules (CreateEvent) → all 7 flags FALSE, not NULL. Pins
+  # the "cast to BOOL / default FALSE" semantic for unknown-event rows.
+  #
+  # Red proof: the stub's canary flags ARE all FALSE, so the flag
+  # assertions alone would vacuously pass. Pinning `event_id` (the stub
+  # emits 'stub-canary', not 'evt-create') and `event_type`
+  # ('WatchEvent' vs 'CreateEvent') forces the test red against the stub.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_unknown_event_type_all_flags_false
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-create"
+            event_type: "CreateEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: "created"
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-create"
+          event_type: "CreateEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 9. PullRequestEvent with payload_action=NULL → all 3 PR flags FALSE,
+  # not NULL. Raw SQL `event_type='PullRequestEvent' AND payload_action=X`
+  # would return NULL (null-propagation through AND) if payload_action
+  # is NULL; §5.1 flags are BOOL (not nullable per the "cast/default
+  # FALSE" semantic), so the model must flatten that NULL to FALSE
+  # (via `cast(... as bool)` + `COALESCE(..., FALSE)` or `IFNULL`).
+  #
+  # Red proof: the stub's canary flags are all FALSE, so the flag
+  # assertions alone could pass vacuously. Pinning `event_id`
+  # ('evt-pr-null' vs stub's 'stub-canary') and `event_type`
+  # ('PullRequestEvent' vs stub's 'WatchEvent') forces the test red.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_pr_event_with_null_payload_action_all_pr_flags_false
+    model: fct_events
+    given:
+      - input: ref('stg_events')
+        format: dict
+        rows:
+          - event_id: "evt-pr-null"
+            event_type: "PullRequestEvent"
+            event_hour: "2026-11-10 15:00:00+00"
+            created_at: "2026-11-10 15:30:00+00"
+            actor_id: 1001
+            repo_id: 2001
+            payload_action: null
+    expect:
+      format: dict
+      rows:
+        - event_id: "evt-pr-null"
+          event_type: "PullRequestEvent"
+          is_star: false
+          is_pr_opened: false
+          is_pr_merged: false
+          is_pr_closed_unmerged: false
+          is_issue_opened: false
+          is_issue_closed: false
+          is_fork: false
