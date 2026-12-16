@@ -53,7 +53,12 @@ from google.cloud import bigquery
 
 from osp_language.bq_io import BigQueryAdapter
 from osp_language.http_fetcher import HttpGitHubFetcher
-from osp_language.run_once import RunConfig, RunReport, run_language_once
+from osp_language.run_once import (
+    GitHubFetcher,
+    RunConfig,
+    RunReport,
+    run_language_once,
+)
 
 
 class MissingEnvVarError(RuntimeError):
@@ -166,13 +171,18 @@ def exit_code_for_report(report: RunReport) -> int:
 def main(
     env_mapping: Mapping[str, str] | None = None,
     now: datetime | None = None,
+    github_fetcher: GitHubFetcher | None = None,
 ) -> int:
     """Open the real GCP + HTTP clients, build the adapters,
     ``run_language_once``, return the exit code.
 
     ``env_mapping`` defaults to ``os.environ``; ``now`` defaults to
-    ``datetime.now(UTC)``. Both are injectable so the integration test
-    can pin them without monkey-patching.
+    ``datetime.now(UTC)``; ``github_fetcher`` defaults to an
+    ``HttpGitHubFetcher`` built from the token in env. All three are
+    injectable so the integration test can pin them without
+    monkey-patching — ADR 0006 §7's "recorded responses only" rule
+    means the dev-BQ integration test substitutes a fixture-backed
+    fetcher instead of hitting live GitHub.
     """
     env_map = env_mapping if env_mapping is not None else os.environ
     at = now if now is not None else datetime.now(UTC)
@@ -180,7 +190,7 @@ def main(
     env_config = parse_env(env_map)
     run_config = build_run_config(env_config)
 
-    github_fetcher = HttpGitHubFetcher(
+    fetcher: GitHubFetcher = github_fetcher or HttpGitHubFetcher(
         token=env_config.github_token, user_agent=env_config.user_agent
     )
 
@@ -190,7 +200,7 @@ def main(
             now=at,
             config=run_config,
             bq_client=adapter,
-            github_fetcher=github_fetcher,
+            github_fetcher=fetcher,
         )
 
     return exit_code_for_report(report)
