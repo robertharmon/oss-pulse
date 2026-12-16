@@ -1,6 +1,6 @@
 # Decision Log
 
-> **24 sessions**, most recent 2026-12-15. A session-indexed history of
+> **25 sessions**, most recent 2026-12-16. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -33,6 +33,7 @@
 | 22 | 2026-12-15 | [M3 Orchestrator Wire-Up (`run_once` + `__main__`)](Session22_20261215_m3_orchestrator_wireup.md) | Data Ingestion |
 | 23 | 2026-12-15 | [M3 Closeout, M4 (b) End-to-End, Two Process Learnings](Session23_20261215_m3_closeout_m4_bq_io.md) | Data Ingestion / Analytics & Modeling |
 | 24 | 2026-12-15 | [M4 Language-Lookup Orchestrator End-to-End](Session24_20261215_m4_language_orchestrator.md) | Analytics & Modeling / Data Ingestion |
+| 25 | 2026-12-16 | [M4 Language-Lookup Hardening + OPEN_LOOPS Cleanup](Session25_20261216_m4_hardening_and_cleanup.md) | Analytics & Modeling / Data Ingestion |
 
 ---
 
@@ -773,6 +774,26 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   fourth time** (S20 s2, S21 audit, S22 orchestrator, S23 language
   bq_io): Protocol-first seam, pure-logic PR with fakes, real adapter
   as a thin wrapper, integration test in a separate PR.
+- **S25** `s2 labels + s1 docstring OPEN_LOOPS` — What ingest-side
+  OPEN_LOOPS still mattered after M3 closed, and what docs still
+  lied about `storage.Client`?
+  Two PRs. **#164** closes the s2 run-level labels gap flagged in
+  PR #158's review: `load_hour`'s inner `load_parquet_from_gcs` call
+  carried `{"component": ingest_run_id}` — attempt UUID in the
+  `component` slot, no `env`, violating cost_model.md §10 on every
+  raw load job. Fix widens `load_hour` with
+  `labels: dict[str, str] | None = None` and emits
+  `{**(labels or {}), "ingest_run_id": ingest_run_id}`;
+  `__main__.py`'s `load_fn` plumbs `labels=run_config.labels`, so
+  the raw load now carries `{"component": "ingest", "env": "<env>",
+  "ingest_run_id": "<run_id>"}`. Attempt-wins precedence
+  (last-position in dict unpack) keeps the per-load pin
+  authoritative. Reviewer caught a stale module docstring; fixed.
+  **#165** closes a docs-only OPEN_LOOPS from S20: three sites in
+  s1 and `ingest/__main__` claimed `storage.Client` was `with`-managed
+  per DECISIONS §7, but `google.cloud.storage.Client` is not a
+  context manager and has no `close`. Rewrote each to describe the
+  actual GC-cleanup story.
 
 ## Subsystem: Analytics & Modeling
 
@@ -868,6 +889,49 @@ decisions.
   thin wrapper, integration test in a separate PR. **M4 sub-item (b)
   is fully `[x]`.** Deferred features (ADR 0006 §3 pacing + task-timeout
   break + §5 3-strike 429 bailout) could land in one PR before cutover.
+- **S25** `M4 (b) hardening + OPEN_LOOPS cleanup` — How does the
+  weekly language-lookup job behave under rate-limit pressure, task
+  timeout, and crash-recovery, and what attribution hole remains on
+  the s2 raw load?
+  Four PRs. **#162** lands the three ADR 0006 deferred behaviors as
+  one PR on top of the seam-complete orchestrator from S24. New
+  `Clock` Protocol beside `run_language_once` (Protocol-first seam,
+  **sixth application** — pattern is habitual). `SystemClock` real
+  adapter in new `clock.py`. `RunConfig` grows
+  `task_budget_seconds=3600` + `timeout_grace_seconds=300`;
+  `RunOutcome` widens to add `"timed_out"` + `"rate_limited"`;
+  `RunReport.repos_pending: int = 0` tracks unreached candidates.
+  Loop structure: after each fetch, (1) 429 streak increments
+  break-at-3, non-429 resets; (2) `clock.now()` elapsed check breaks
+  with `outcome="timed_out"` at `budget - grace`; (3) `should_pause`
+  on primary rate-limit sleeps until `reset_at + 2s` (skipped on 429
+  — ADR §5 FM-16 is exponential backoff + bailout, not primary-reset
+  sleep). Both break paths still flush + swap + drop so untouched
+  rows carry forward via the merge. `exit_code_for_report` maps the
+  two new outcomes to 0 (both are "no alert" completions per §5
+  FM-16 and §3 step 4). 12 new red tests (hand-rolled `FakeClock`,
+  no mocks). Reviewer surfaced two findings: tightened the pacing
+  test's budget so a misleading `timed_out` pass under the default
+  3600s budget couldn't slip through; added the 429-pacing guard
+  after reviewer noted `should_pause` would primary-reset-sleep on
+  429 responses. **#163** closes the staging-crash OPEN_LOOPS from
+  S24: one extra `drop_table(staging_fqn)` immediately before
+  `load_cache_rows` — `DROP TABLE IF EXISTS`, so a clean prior run
+  is a free no-op. Zero reviewer findings. **#164** closes the s2
+  labels OPEN_LOOPS from S22's PR #158 review: `load_hour` grows
+  `labels: dict[str, str] | None = None`; inner call merges
+  `{**(labels or {}), "ingest_run_id": ingest_run_id}`; `__main__`
+  plumbs `labels=run_config.labels`. The raw load job now carries
+  `{component, env, ingest_run_id}` for cost_model §10 compliance;
+  the attempt pin stays authoritative (last-wins dict unpack).
+  Reviewer caught a stale module docstring still describing the
+  pre-fix single-slot shape; fixed. **#165** closes a docs-only
+  OPEN_LOOPS from S20: `google.cloud.storage.Client` is not a
+  context manager and has no `close` — three docstring sites still
+  claimed DECISIONS §7 `with`-management, rewritten to describe the
+  real GC-cleanup story. **3 of 5 OPEN_LOOPS code entries closed**
+  (pre-commit mypy stashing remains; author-action entries like
+  repo topics + fetch-prune + protect-main checks still pending).
 
 ## Subsystem: Orchestration & Observability
 
