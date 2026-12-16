@@ -10,9 +10,6 @@
 -- false` at the folder level — `fct_events` has no `repo_name`, so a
 -- lost dim can only be rebuilt by backfilling raw. Merge preserves
 -- dim rows for repos that have fallen out of the staging window.
---
--- **Stub.** One canary row (`repo_id=0`, pass-through nulls) so
--- schema tests pass while all unit tests fail against it.
 
 {{ config(
     materialized='incremental',
@@ -21,8 +18,11 @@
 ) }}
 
 select
-    cast(0 as int64) as repo_id
-    , cast('stub/canary' as string) as repo_name
-    , cast(null as string) as primary_language
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as first_seen_at
-    , cast(timestamp '2026-12-16 12:00:00 UTC' as timestamp) as last_seen_at
+    r.repo_id
+    , r.repo_name
+    , lang.primary_language
+    , r.first_seen_at
+    , r.last_seen_at
+from {{ ref('stg_repos') }} as r
+left join {{ source('analytics', 'repo_primary_language') }} as lang
+    on r.repo_id = lang.repo_id
