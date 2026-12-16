@@ -81,6 +81,16 @@ models:
       +labels:
         component: dbt
         env: "{{ env_var('OSP_ENV') }}"
+    # Marts: four dashboard-facing tables (contract §5.3–§5.6). Mixed
+    # materializations — snapshot marts are incremental on daily
+    # as_of_date partitions; monthly and distribution marts are full
+    # rebuilds (table). Model-level config in each .sql tightens from
+    # here as needed.
+    marts:
+      +materialized: table
+      +labels:
+        component: dbt
+        env: "{{ env_var('OSP_ENV') }}"
 
 seeds:
   oss_pulse:

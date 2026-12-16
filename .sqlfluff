@@ -29,3 +29,10 @@ extended_capitalisation_policy = lower
 # Leading commas: adding a column is a one-line diff.
 [sqlfluff:layout:type:comma]
 line_position = leading
+
+# `language` is the contract-pinned column name on mart_language_share
+# (§5.4) and mart_time_of_day_activity (§5.6). BigQuery accepts it as
+# an unquoted identifier in column position; sqlfluff's RF04 reserve
+# list is more conservative than BQ's parser, so allow this one word.
+[sqlfluff:rules:references.keywords]
+ignore_words = language

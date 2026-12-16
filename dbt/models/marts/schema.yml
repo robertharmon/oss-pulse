@@ -1,0 +1,117 @@
+# marts/ schemas — contract §5.3–§5.6.
+#
+# These are the four tables the dashboard reads (§6.1). Tests here are
+# the dashboard's contract.
+version: 2
+
+models:
+  - name: mart_trending_repos
+    description: >
+      Daily snapshot of 7-day rolling star/PR counts and week-over-week
+      deltas per repo. Contract §5.3.
+    columns:
+      - name: repo_id
+        data_tests: [not_null]
+      - name: repo_name
+        data_tests: [not_null]
+      - name: as_of_date
+        data_tests: [not_null]
+      - name: stars_7d
+        data_tests: [not_null]
+      - name: prs_opened_7d
+        data_tests: [not_null]
+      - name: prs_merged_7d
+        data_tests: [not_null]
+      - name: stars_delta_wow
+        data_tests: [not_null]
+      - name: prs_opened_delta_wow
+        data_tests: [not_null]
+      - name: prs_merged_delta_wow
+        data_tests: [not_null]
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [repo_id, as_of_date]
+
+  - name: mart_language_share
+    description: >
+      Monthly distinct-PR-contributor share per primary language.
+      Contract §5.4. Shares across languages can exceed 100% per month
+      because an actor can touch repos in multiple languages.
+    columns:
+      - name: month
+        data_tests: [not_null]
+      - name: language
+        data_tests: [not_null]
+        description: NULL primary_language is bucketed as `(unknown)`.
+      - name: distinct_contributors
+        data_tests: [not_null]
+      - name: total_contributors_this_month
+      - name: share_pct
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [month, language]
+
+  - name: mart_contributor_concentration
+    description: >
+      Daily snapshot of PR-opener Gini (uncorrected mean-difference
+      formula) + headline counts per repo over trailing 90 days.
+      Contract §5.5. Worked case: opens (3,1) → gini = 0.25.
+    columns:
+      - name: repo_id
+        data_tests: [not_null]
+      - name: repo_name
+        data_tests: [not_null]
+      - name: as_of_date
+        data_tests: [not_null]
+      - name: distinct_pr_openers_90d
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 1
+      - name: total_prs_opened_90d
+        data_tests: [not_null]
+      - name: gini
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 1
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [repo_id, as_of_date]
+
+  - name: mart_time_of_day_activity
+    description: >
+      Hourly event distribution per (language, hour_of_day,
+      event_type_bucket) over trailing 30 days. Contract §5.6.
+    columns:
+      - name: language
+        data_tests: [not_null]
+        description: NULL primary_language is bucketed as `(unknown)`.
+      - name: hour_of_day
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 23
+      - name: event_type_bucket
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: [pr_opened, pr_merged, issue_opened, star]
+      - name: event_count_30d
+        data_tests: [not_null]
+      - name: pct_of_language_30d
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [language, hour_of_day, event_type_bucket]
