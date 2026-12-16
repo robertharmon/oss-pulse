@@ -3,8 +3,16 @@
 # come from the environment so the same config works locally and in CI.
 #
 # Required env vars:
-#   DBT_PROJECT   GCP project id (e.g. oss-pulse-dev-2026)
-#   DBT_DATASET   target dataset  (e.g. osp_analytics_dev)
+#   DBT_PROJECT       GCP project id (e.g. oss-pulse-dev-2026)
+#   DBT_DATASET       target dataset for models and seeds
+#                     (e.g. osp_analytics_dev)
+#
+# Optional env var (defaults to osp_raw_dev; override for prod):
+#   DBT_RAW_DATASET   dataset holding `raw_gharchive_events` — the
+#                     ingest-written source dbt reads from
+#                     (dbt/models/sources.yml). Separate from
+#                     DBT_DATASET because sources live in osp_raw_<env>
+#                     while models materialize into osp_analytics_<env>.
 #
 # Auth is `oauth` — dbt-bigquery reads Application Default Credentials, which
 # Workload Identity Federation populates in CI (author_setup.md §2.5) and

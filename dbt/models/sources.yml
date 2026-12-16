@@ -1,0 +1,86 @@
+# Source declarations for dbt: the raw-layer tables the ingest Cloud
+# Run job writes, that dbt reads. `database` is env-driven via
+# DBT_PROJECT (same var as profiles.yml); `schema` is env-driven via
+# DBT_RAW_DATASET so the source can point at `osp_raw_<env>` while the
+# profile's default dataset stays at `osp_analytics_<env>` for model
+# materialization (data_contract.md §4.2 — staging writes to
+# analytics, not raw).
+#
+# Column metadata and `not_null` tests mirror the contract's §4.1
+# schema — every column marked REQUIRED there gets a not_null test
+# here, so a drift between the ingest pyarrow schema and dbt's
+# expectations shows up as a build failure rather than a silent
+# downstream nulling.
+#
+# The source `freshness` block is read by `dbt source freshness`
+# (invoked daily by the build job; ADR 0003 §3) — not by
+# `dbt build`, so adding it doesn't block the walking-skeleton CI
+# run when the dev raw table is empty.
+version: 2
+
+sources:
+  - name: gharchive
+    description: >
+      GH Archive events landed by the ingest Cloud Run job. One row
+      per public GitHub event for the UTC hour the ingest attempt
+      targeted. Contract: data_contract.md §4.1.
+    database: "{{ env_var('DBT_PROJECT') }}"
+    schema: "{{ env_var('DBT_RAW_DATASET', 'osp_raw_dev') }}"
+    loaded_at_field: ingested_at
+    freshness:
+      # Scheduler fires at :15; a healthy hour lands within ~2h. ADR
+      # 0003 §2 sets ingest alerts on the hour, so freshness only
+      # catches a stalled ingest the daily build would otherwise
+      # miss (contract §3.3).
+      warn_after: {count: 2, period: hour}
+      error_after: {count: 24, period: hour}
+
+    tables:
+      - name: raw_gharchive_events
+        description: >
+          Hourly-partitioned on `event_hour`, clustered on `repo_id`,
+          3-day partition expiration (data_contract.md §4.1). `WRITE_TRUNCATE`
+          per hour, so a replay replaces instead of duplicating.
+        columns:
+          - name: event_id
+            description: GH Archive `id`. Not a primary key on raw — see §4.1 duplicates note.
+            data_tests: [not_null]
+          - name: event_type
+            description: GH Archive `type`. Accepted-values test lives on `stg_events`.
+            data_tests: [not_null]
+          - name: actor_id
+            data_tests: [not_null]
+          - name: actor_login
+          - name: repo_id
+            data_tests: [not_null]
+          - name: repo_name
+          - name: org_id
+          - name: org_login
+          - name: is_public
+            data_tests: [not_null]
+          - name: payload
+            description: >
+              JSON-encoded string (contract §4.1 note on pyarrow lacking
+              a JSON dtype). `JSON_VALUE` and friends accept STRING.
+          - name: created_at
+            data_tests: [not_null]
+          - name: event_hour
+            description: TIMESTAMP_TRUNC(created_at, HOUR). Partition key.
+            data_tests: [not_null]
+          - name: ingest_run_id
+            description: Joins to `raw_ingest_audit.ingest_run_id` for FM-14 reconciliation.
+            data_tests: [not_null]
+          - name: ingested_at
+            description: Load-job landing time. Source-freshness anchor.
+            data_tests: [not_null]
+
+      - name: raw_gharchive_events_backfill
+        description: >
+          Same schema as `raw_gharchive_events` with no partition
+          expiration (ADR 0003 §3). Only `trigger=backfill` writes to
+          it; the author drops it once every backfilled day has built
+          and balanced. `stg_events` reads this ∪ the main table so a
+          backfill day lands in the fact + marts via the same path.
+        # Column schema is identical; repeating it would drift. Tests
+        # on the main table above are the contract — a schema change
+        # must land both places in one PR (B11 contract-diff verifier).
