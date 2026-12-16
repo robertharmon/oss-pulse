@@ -1,6 +1,6 @@
 # Decision Log
 
-> **23 sessions**, most recent 2026-12-15. A session-indexed history of
+> **24 sessions**, most recent 2026-12-15. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -32,6 +32,7 @@
 | 21 | 2026-12-14 | [AuditBQClient Adapter and Integration Test](Session21_20261214_audit_bq_writer.md) | Data Ingestion |
 | 22 | 2026-12-15 | [M3 Orchestrator Wire-Up (`run_once` + `__main__`)](Session22_20261215_m3_orchestrator_wireup.md) | Data Ingestion |
 | 23 | 2026-12-15 | [M3 Closeout, M4 (b) End-to-End, Two Process Learnings](Session23_20261215_m3_closeout_m4_bq_io.md) | Data Ingestion / Analytics & Modeling |
+| 24 | 2026-12-15 | [M4 Language-Lookup Orchestrator End-to-End](Session24_20261215_m4_language_orchestrator.md) | Analytics & Modeling / Data Ingestion |
 
 ---
 
@@ -825,6 +826,49 @@ decisions.
   sort all land as unit-testable code. Sub-items (b) BQ swap and
   (c) Terraform still await dev BigQuery and M5 respectively.
 
+- **S24** `M4 (b) orchestrator end-to-end` — How does the weekly
+  language-lookup job compose the pure logic + adapter into one
+  Cloud Run execution, and how is it tested in dev without hitting
+  live GitHub?
+  Four PRs in order. **#157** extends `LanguageCacheBQClient` with
+  `fetch_existing_cache` — thin `list_rows` iteration through a new
+  `_bq_row_to_cache_row` helper mirroring the audit adapter (7
+  tests). **#158** lands `run_language_once` pure-logic orchestrator
+  + `GitHubFetcher` Protocol + `RunConfig`/`RunReport` dataclasses:
+  fetch candidates → fetch cache → prioritize → GitHub fetch loop
+  (200/404 → `build_cache_row`; 403/429/5xx → skip + preserve via
+  merge) → load staging → swap → drop. 14 test functions / 18
+  parametrized cases. Reviewer caught two should-fix findings:
+  tightened fail-fast docstring (only HTTP statuses tolerated;
+  transport exceptions propagate per DECISIONS §6); captured
+  staging-crash duplicate-row risk in OPEN_LOOPS (WRITE_APPEND +
+  mid-run crash + next run appends to stale staging → swap ships
+  duplicates; fix is drop-at-start or WRITE_TRUNCATE; resolve before
+  cutover). **#159** `__main__` entrypoint + `HttpGitHubFetcher`:
+  env-var surface (`OSP_PROJECT_ID`, `OSP_ENV`, `OSP_GITHUB_TOKEN`
+  required; FQN/UA overrides optional with DECISIONS §4 defaults),
+  `bigquery.Client` in `with`, pinned GitHub API version
+  2022-11-28, `urllib.error.HTTPError` unwrapped so 4xx/5xx come
+  back as raw triples for FM-16 routing. No
+  `google-cloud-secret-manager` dep — Cloud Run injects the
+  Secret-Manager-backed token as `OSP_GITHUB_TOKEN` env var
+  (security.md §3.2). Stubs included final signatures from the
+  start (lesson from PR #153's force-push rebuild);
+  **zero-finding reviewer round** — first in the session. 17 fns /
+  25 cases. **#160** adds a `github_fetcher: GitHubFetcher | None`
+  injection seam to `main()` + a `tests/integration/test_main_integration.py`
+  that injects a fixture-backed `FakeGitHubFetcher` per ADR 0006 §7's
+  "recorded responses only" dev-test rule — three throwaway tables
+  in `osp_analytics_dev`, 4 seeded repos (3 in-window, 1 out of
+  window), fake returns 200 Python / 404 / 429, asserts final cache
+  has exactly 2 rows + fake was called in prioritize's bucket-(a)
+  new order. **Pattern applied for the fifth time** (S20 s2, S21
+  audit, S22 M3 orchestrator, S23 M4-b adapter, S24 M4-b orchestrator):
+  Protocol-first seam, pure-logic PR with fakes, real adapter as a
+  thin wrapper, integration test in a separate PR. **M4 sub-item (b)
+  is fully `[x]`.** Deferred features (ADR 0006 §3 pacing + task-timeout
+  break + §5 3-strike 429 bailout) could land in one PR before cutover.
+
 ## Subsystem: Orchestration & Observability
 
 Scheduling, retries, alerting, dashboards, consumer layer.
@@ -928,19 +972,20 @@ on cutover.
   (ADR 0008 §Cutover migration, Option A); migrates to prod-owned
   bucket at cutover.
 
-**What's open (post-S23):**
+**What's open (post-S24):**
 - **M3 deploy wire-up** — first `gcloud run jobs deploy --source` for
   the ingest job; confirms the Cloud Run container `command` (buildpack
   default or explicit `python -m osp_ingest`) and updates
   `terraform/cloud_run_jobs.tf` if needed. Waits on cutover.
-- **M4 language-lookup orchestrator** — the weekly-run composer that
-  threads `fetch_repo_set_since` → iterate with `github_api` pacing →
-  `load_cache_rows` → swap → drop → `__main__`. Analog of M3's
-  `run_once` + `__main__`; probably two PRs following the proven
-  split. Unblocked by S23's adapter (**#153**).
-- **M4 language-lookup sub-item (c)** — Terraform for the Cloud Run
-  job, Scheduler job, `osp-language-prod` SA, grants, cache table,
-  `osp_github_token` secret shell. Waits on M5's Terraform work.
+- **M4 language-lookup deferred features** — ADR 0006 §3 per-request
+  pacing (`should_pause` → sleep until reset+2s), §3 step 4 task-timeout
+  break (flush within 5min of 60min job timeout), §5 3-strike 429
+  bailout. Could land as one PR before cutover; low priority because
+  5000/hr GH quota comfortably covers ~30k weekly at Nov-measured volume.
+- **M4 language-lookup sub-item (c)** — Terraform for the
+  `osp-language-prod` Cloud Run job, Monday 02:00 UTC Scheduler, SA,
+  grants, cache table, `osp_github_token` secret shell. Waits on
+  M5's Terraform work.
 - **D2** — hello-world dbt model's real CI run. Dev BigQuery available.
 - **M4 marts, reconciliation, red-team round** — four marts;
   balancing-count tests; the S18 plan.
@@ -963,11 +1008,12 @@ on cutover.
 - **Pre-commit mypy stash deadlock** — hook behavior that forces
   signature-widening gymnastics (OPEN_LOOPS, from S23).
 
-**What's next:** M3 is fully `[x]`; M4 (b) is `[x]`. The **M4
-language-lookup orchestrator** is the natural next session's work —
-four Protocol-first-seam applications prove the pattern, and the
-orchestrator is a direct analog of M3's `run_once` + `__main__`. **D2**
-and the M4 marts chain remain parallel options.
+**What's next:** M3 is fully `[x]`; M4 (b) is fully `[x]` end-to-end
+against dev BQ with a recorded-fixture fetcher. The **M4 language-lookup
+deferred features** (pacing + task-timeout + 3-strike 429) could ride
+one PR before cutover; otherwise **D2** (hello-world dbt real-CI
+confirmation) and the M4 marts chain are the natural next surfaces.
+Deploy wire-up for both ingest and language-lookup waits on cutover.
 
 **Review triggers:**
 - **ADR 0001:** the 2027-04-05 checkpoint, or the earlier triggers in the
