@@ -79,13 +79,49 @@ sources:
           it; the author drops it once every backfilled day has built
           and balanced. `stg_events` reads this ∪ the main table so a
           backfill day lands in the fact + marts via the same path.
-        # No column tests here — BigQuery's `REQUIRED` schema on the
-        # backfill table (set by the ingest load job, same REQUIRED
-        # columns as `raw_gharchive_events`) is the runtime null
-        # guard. If a future dbt-only migration ever creates the
-        # table as NULLABLE, this defence-in-depth gap would matter;
-        # the B11 contract-diff verifier (M4) catches column-level
-        # drift between the two source entries, but not nullability.
+        # Column `data_type`s are declared so dbt unit tests can mock
+        # this source without introspecting a live warehouse table.
+        # The backfill twin doesn't exist in dev — ADR 0003 §3 defers
+        # its creation to the first backfill run — so introspection
+        # fails CI. The explicit types here, mirroring data_contract.md
+        # §4.1, give dbt the schema statically.
+        #
+        # No `data_tests` — BigQuery's `REQUIRED` schema on the
+        # backfill table (same REQUIRED columns as
+        # `raw_gharchive_events`, set by the ingest load job) is the
+        # runtime null guard. A future dbt-only migration that
+        # created the table as NULLABLE would widen this gap; the B11
+        # contract-diff verifier (M4) catches column-level drift
+        # between the two source entries, but not nullability.
+        columns:
+          - name: event_id
+            data_type: string
+          - name: event_type
+            data_type: string
+          - name: actor_id
+            data_type: int64
+          - name: actor_login
+            data_type: string
+          - name: repo_id
+            data_type: int64
+          - name: repo_name
+            data_type: string
+          - name: org_id
+            data_type: int64
+          - name: org_login
+            data_type: string
+          - name: is_public
+            data_type: bool
+          - name: payload
+            data_type: string
+          - name: created_at
+            data_type: timestamp
+          - name: event_hour
+            data_type: timestamp
+          - name: ingest_run_id
+            data_type: string
+          - name: ingested_at
+            data_type: timestamp
 
   - name: ingest
     description: >
