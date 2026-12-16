@@ -71,7 +71,7 @@ from typing import Literal, Protocol
 
 from osp_language.bq_io import LanguageCacheBQClient
 from osp_language.cache import CacheRow, build_cache_row, prioritize
-from osp_language.github_api import parse_response
+from osp_language.github_api import parse_response, should_pause
 
 
 class Clock(Protocol):
@@ -289,11 +289,22 @@ def run_language_once(
 
     ordered = prioritize(list(candidate_set), cache_snapshot=cache_snapshot, now=now)
 
+    # Clock-driven state: anchor for the task-budget elapsed check and
+    # the running 429 streak counter. Both stay inert when clock is None
+    # so the pre-seam behavior (iterate every repo, no pacing, no
+    # timeout break) is preserved for callers that don't opt in.
+    clock_started_at = clock.now() if clock is not None else None
+    budget_cutoff_seconds = config.task_budget_seconds - config.timeout_grace_seconds
+    rate_limit_streak = 0
+    outcome: RunOutcome = "success"
+
     new_rows: dict[int, CacheRow] = {}
     repos_skipped = 0
+    repos_attempted = 0
     for repo_id in ordered:
         status, headers, body = github_fetcher.fetch_repo(repo_id)
         response = parse_response(status, headers, body)
+        repos_attempted += 1
         if response.http_status in _CACHEABLE_STATUSES:
             new_rows[repo_id] = build_cache_row(repo_id, response, fetched_at=now)
         else:
@@ -302,6 +313,38 @@ def run_language_once(
             # merge below; no row gets written for this repo on this
             # run.
             repos_skipped += 1
+
+        if clock is None or clock_started_at is None:
+            continue
+
+        # 3-strike 429 bailout first — ADR 0006 §5 FM-16. A 429 bumps
+        # the streak; any non-429 (200 / 404 / 403 / 5xx) resets it.
+        # Three in a row exits cleanly: the swap + drop below still
+        # run so untouched existing rows carry forward via the merge.
+        if response.http_status == 429:
+            rate_limit_streak += 1
+            if rate_limit_streak >= _RATE_LIMIT_STRIKE_LIMIT:
+                outcome = "rate_limited"
+                break
+        else:
+            rate_limit_streak = 0
+
+        # Task-budget elapsed check — ADR 0006 §3 step 4. Post-fetch:
+        # the first repo is always attempted so an upstream delay
+        # before the orchestrator starts doesn't silently skip the
+        # whole run.
+        elapsed_seconds = (clock.now() - clock_started_at).total_seconds()
+        if elapsed_seconds >= budget_cutoff_seconds:
+            outcome = "timed_out"
+            break
+
+        # Per-request pacing — ADR 0006 §3. ``should_pause`` fires when
+        # the primary budget is at or below the 50-request threshold;
+        # sleep until the header-reported reset + 2 s of grace.
+        if should_pause(response.rate_limit):
+            clock.sleep_until(response.rate_limit.reset_at + timedelta(seconds=2))
+
+    repos_pending = len(ordered) - repos_attempted
 
     merged = {**cache_snapshot, **new_rows}
     merged_rows = list(merged.values())
@@ -319,13 +362,14 @@ def run_language_once(
     bq_client.drop_table(table_fqn=config.staging_fqn, labels=config.labels)
 
     return RunReport(
-        outcome="success",
-        repos_attempted=len(ordered),
+        outcome=outcome,
+        repos_attempted=repos_attempted,
         repos_cached=len(new_rows),
         repos_skipped=repos_skipped,
         merged_row_count=len(merged_rows),
         started_at=started_at,
         finished_at=now,
+        repos_pending=repos_pending,
     )
 
 

@@ -160,12 +160,21 @@ def build_run_config(env_config: EnvConfig) -> RunConfig:
 def exit_code_for_report(report: RunReport) -> int:
     """Translate a ``RunReport`` into a Cloud Run exit code.
 
-    Returns ``0`` when ``report.outcome`` is ``"success"`` or
-    ``"no_candidates"`` — both are valid completions. Any other
-    outcome returns ``1``. Transport exceptions don't reach this
-    function (they propagate out of ``main()`` per DECISIONS §6).
+    Returns ``0`` for every normal completion outcome:
+
+    - ``"success"`` — every prioritized repo fetched.
+    - ``"no_candidates"`` — the 90-day repo set was empty.
+    - ``"timed_out"`` — the task-timeout grace was hit; the swap still
+      ran so untouched existing rows carried forward. ADR 0006 §3 step
+      4 designs this path; next week's run picks up the pending set.
+    - ``"rate_limited"`` — three consecutive 429s broke the fetch loop;
+      the swap still ran. ADR 0006 §5 FM-16 classifies this as "No
+      alert" — Cloud Run exits clean.
+
+    Any other outcome returns ``1``. Transport exceptions don't reach
+    this function (they propagate out of ``main()`` per DECISIONS §6).
     """
-    if report.outcome in {"success", "no_candidates"}:
+    if report.outcome in {"success", "no_candidates", "timed_out", "rate_limited"}:
         return 0
     return 1
 
