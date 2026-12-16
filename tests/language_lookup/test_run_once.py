@@ -40,6 +40,7 @@ import pytest
 from osp_language.bq_io import LanguageCacheBQClient
 from osp_language.cache import CacheRow
 from osp_language.run_once import (
+    Clock,
     GitHubFetcher,
     RunConfig,
     RunReport,
@@ -595,3 +596,379 @@ def test_fetched_at_stamped_from_now_on_all_new_rows() -> None:
         assert row.fetched_at == _NOW, (
             f"row {row.repo_id} fetched_at={row.fetched_at!r} != {_NOW!r}"
         )
+
+
+# =============================================================================
+# Clock-seam tests (ADR 0006 §3 pacing, §3 step 4 task-timeout, §5 FM-16
+# 3-strike 429 bailout). The current ``run_language_once`` impl ignores
+# ``clock`` entirely, so every test below fails against the stubs commit:
+# pacing-sleep assertions find an empty ``sleep_calls``, timeout-break
+# assertions see ``outcome == "success"`` instead of ``"timed_out"``, and
+# 429-bailout assertions see the loop run every repo and complete normally.
+# =============================================================================
+
+
+@dataclass
+class FakeClock:
+    """Structural ``Clock`` with manual + opt-in auto-advance.
+
+    - ``current`` is the clock's "wall time"; ``now()`` returns it.
+    - ``auto_advance`` is a per-``now()`` tick; the clock returns the
+      pre-tick value and then advances. Pacing tests set it to zero so
+      time only moves when ``sleep_until`` says it does; the task-timeout
+      test uses a non-zero tick to walk elapsed time past the grace
+      boundary.
+    - ``sleep_calls`` records every ``sleep_until`` target in order so
+      pacing tests can assert the orchestrator asked for the right pause.
+    - ``advance(seconds)`` lets a test drive time independently of
+      ``now()`` / ``sleep_until`` when it needs a specific schedule.
+    """
+
+    current: datetime
+    auto_advance: timedelta = timedelta(0)
+    sleep_calls: list[datetime] = field(default_factory=list)
+    now_calls: list[datetime] = field(default_factory=list)
+
+    def now(self) -> datetime:
+        snapshot = self.current
+        self.now_calls.append(snapshot)
+        self.current = self.current + self.auto_advance
+        return snapshot
+
+    def sleep_until(self, target: datetime) -> None:
+        self.sleep_calls.append(target)
+        if target > self.current:
+            self.current = target
+
+    def advance(self, seconds: float) -> None:
+        self.current = self.current + timedelta(seconds=seconds)
+
+
+def _call_run_once_with_clock(
+    *,
+    clock: FakeClock,
+    now: datetime = _NOW,
+    config: RunConfig | None = None,
+    bq_client: FakeBQClient | None = None,
+    github_fetcher: FakeGitHubFetcher | None = None,
+) -> RunReport | None:
+    """Sibling of ``_call_run_once`` that threads a ``clock`` through.
+
+    Same ``NotImplementedError`` → ``None`` sentinel so the first
+    assertion in each test is what fails.
+    """
+    cfg = config or _default_config()
+    bq = bq_client or FakeBQClient()
+    gh = github_fetcher or FakeGitHubFetcher()
+    try:
+        return run_language_once(
+            now=now,
+            config=cfg,
+            bq_client=cast(LanguageCacheBQClient, bq),
+            github_fetcher=cast(GitHubFetcher, gh),
+            clock=cast(Clock, clock),
+        )
+    except NotImplementedError:
+        return None
+
+
+# -----------------------------------------------------------------------------
+# Per-request pacing (ADR 0006 §3 "per-request pacing"; threshold = 50
+# via ``should_pause``; sleep target = ``reset_at + 2 s``).
+# -----------------------------------------------------------------------------
+
+
+def test_pacing_sleeps_once_when_remaining_at_threshold() -> None:
+    # Two cacheable repos. The FIRST response reports remaining == 50,
+    # hitting the pacing threshold → orchestrator must sleep until
+    # reset_at + 2s before fetching the second. The second response is
+    # comfortably above the threshold, so no further sleep.
+    #
+    # Hand arithmetic:
+    #   reset_at           = _NOW + 1h  (from _ratelimit_headers)
+    #   expected sleep tgt = reset_at + 2s = _NOW + 1h + 2s
+    reset_at = _NOW + timedelta(hours=1)
+    expected_target = reset_at + timedelta(seconds=2)
+    low_headers = _ratelimit_headers(remaining=50)
+    ok_headers = _ratelimit_headers(remaining=5000)
+
+    bq = FakeBQClient(candidate_set={100, 200})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            100: (200, low_headers, _body_200("Python")),
+            200: (200, ok_headers, _body_200("Go")),
+        }
+    )
+    clock = FakeClock(current=_NOW)
+
+    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert clock.sleep_calls == [expected_target], (
+        f"expected one sleep to {expected_target!r} after the remaining=50"
+        f" response; got {clock.sleep_calls!r}"
+    )
+
+
+def test_pacing_does_not_sleep_when_remaining_above_threshold() -> None:
+    # Two cacheable repos, both with remaining well above 50 → no sleep
+    # at all. should_pause's threshold is 50 (strict <=), so remaining
+    # == 51 is already safe.
+    bq = FakeBQClient(candidate_set={100, 200})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            100: (200, _ratelimit_headers(remaining=51), _body_200("Python")),
+            200: (200, _ratelimit_headers(remaining=200), _body_200("Go")),
+        }
+    )
+    clock = FakeClock(current=_NOW)
+
+    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert clock.sleep_calls == [], (
+        f"no sleep expected when remaining > 50; got {clock.sleep_calls!r}"
+    )
+    # Red against stubs: current impl ignores `clock`, so `now()` is
+    # never called. A real pacing impl has to consult the clock at least
+    # once per repo (post-fetch rate-limit check) + once at run start.
+    assert len(clock.now_calls) > 0, (
+        "orchestrator should consult clock.now() when a clock is provided"
+    )
+
+
+# -----------------------------------------------------------------------------
+# Task-timeout break (ADR 0006 §3 step 4).
+# -----------------------------------------------------------------------------
+
+
+def test_task_timeout_break_sets_outcome_and_pending_count() -> None:
+    # 5 new candidates (all 200). FakeClock auto_advance = 30s per now()
+    # call; budget = 60s, grace = 10s → cutoff at elapsed >= 50s.
+    #
+    # Hand arithmetic (clock returns snapshot then advances by 30s):
+    #   start:              now() -> t0,      current = t0+30, started_at = t0
+    #   after fetch #1 (100): now() -> t0+30, current = t0+60
+    #                         elapsed = 30 < 50 → continue
+    #   after fetch #2 (200): now() -> t0+60, current = t0+90
+    #                         elapsed = 60 >= 50 → break
+    #   fetches performed = 2 (repo_ids 100 and 200 — prioritize sorts
+    #                         the new bucket by repo_id ascending)
+    #   repos_pending     = 5 - 2 = 3 (300, 400, 500 unreached)
+    bq = FakeBQClient(candidate_set={100, 200, 300, 400, 500})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            rid: (200, _ratelimit_headers(remaining=5000), _body_200("Python"))
+            for rid in (100, 200, 300, 400, 500)
+        }
+    )
+    clock = FakeClock(current=_NOW, auto_advance=timedelta(seconds=30))
+    cfg = RunConfig(
+        source_fqn=_SOURCE_FQN,
+        cache_fqn=_CACHE_FQN,
+        staging_fqn=_STAGING_FQN,
+        labels=dict(_LABELS),
+        cutoff_days=90,
+        task_budget_seconds=60,
+        timeout_grace_seconds=10,
+    )
+
+    report = _call_run_once_with_clock(
+        clock=clock, config=cfg, bq_client=bq, github_fetcher=gh
+    )
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert report.outcome == "timed_out", (
+        f"expected outcome='timed_out'; got {report.outcome!r}"
+    )
+    # 2 reached + 3 unreached = 5 total candidates.
+    assert report.repos_attempted == 2
+    assert report.repos_pending == 3
+    assert report.repos_attempted + report.repos_pending == 5
+    # Staging write + swap + drop still run — untouched existing rows
+    # (none here) and the two new rows land atomically.
+    assert bq.call_log.count("load_cache_rows") == 1
+    assert bq.call_log.count("swap_staging_to_cache") == 1
+    assert bq.call_log.count("drop_table") == 1
+    # Only the first 2 repos (sorted) got fetched.
+    assert gh.calls == [100, 200]
+
+
+def test_task_timeout_always_fetches_at_least_first_repo() -> None:
+    # Budget check runs AFTER each fetch (ADR 0006 §3 step 4; "stop
+    # fetching" after the grace window is hit). Even if the very first
+    # now() reading already puts the clock past the cutoff, the loop
+    # must have fetched the first repo first — the check is post-fetch.
+    #
+    # Setup: budget = 10s, grace = 0s → cutoff at elapsed >= 10s. Auto
+    # advance = 30s per now() call, so AFTER fetch #1 elapsed = 30 >= 10
+    # and the loop breaks. 2 candidates → attempted = 1, pending = 1.
+    bq = FakeBQClient(candidate_set={100, 200})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            100: (200, _ratelimit_headers(remaining=5000), _body_200("Python")),
+            200: (200, _ratelimit_headers(remaining=5000), _body_200("Go")),
+        }
+    )
+    clock = FakeClock(current=_NOW, auto_advance=timedelta(seconds=30))
+    cfg = RunConfig(
+        source_fqn=_SOURCE_FQN,
+        cache_fqn=_CACHE_FQN,
+        staging_fqn=_STAGING_FQN,
+        labels=dict(_LABELS),
+        cutoff_days=90,
+        task_budget_seconds=10,
+        timeout_grace_seconds=0,
+    )
+
+    report = _call_run_once_with_clock(
+        clock=clock, config=cfg, bq_client=bq, github_fetcher=gh
+    )
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert report.outcome == "timed_out"
+    assert report.repos_attempted == 1, (
+        "first repo is always fetched; budget check happens after, not before"
+    )
+    assert report.repos_pending == 1
+    assert gh.calls == [100]
+
+
+# -----------------------------------------------------------------------------
+# 3-consecutive-429 bailout (ADR 0006 §5 FM-16 "Per-repo 429 (secondary)").
+# -----------------------------------------------------------------------------
+
+
+def test_three_consecutive_429s_exit_cleanly_as_rate_limited() -> None:
+    # 4 candidates all returning 429 (secondary rate-limit; remaining
+    # above the pacing threshold so should_pause doesn't fire — this
+    # keeps the FakeClock from auto-advancing on a pacing sleep, so the
+    # test isolates the strike counter). After the 3rd 429 the loop must
+    # break; the 4th repo never gets fetched.
+    #
+    # Hand arithmetic:
+    #   repos_attempted = 3
+    #   repos_skipped   = 3
+    #   repos_cached    = 0
+    #   repos_pending   = 4 - 3 = 1
+    bq = FakeBQClient(candidate_set={100, 200, 300, 400})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            rid: (429, _ratelimit_headers(remaining=5000), b"")
+            for rid in (100, 200, 300, 400)
+        }
+    )
+    clock = FakeClock(current=_NOW)
+
+    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert report.outcome == "rate_limited", (
+        f"expected outcome='rate_limited'; got {report.outcome!r}"
+    )
+    assert report.repos_attempted == 3
+    assert report.repos_skipped == 3
+    assert report.repos_cached == 0
+    assert report.repos_pending == 1
+    # Prioritize sorts new-bucket repos by repo_id ascending.
+    assert gh.calls == [100, 200, 300], (
+        f"loop should have stopped before the 4th repo; got {gh.calls!r}"
+    )
+    # Swap + drop still run per ADR 0006 §5 ("the swap / drop still run
+    # so untouched existing rows carry forward via the merge").
+    assert bq.call_log.count("load_cache_rows") == 1
+    assert bq.call_log.count("swap_staging_to_cache") == 1
+    assert bq.call_log.count("drop_table") == 1
+
+
+def test_non_429_response_resets_the_429_streak() -> None:
+    # Five candidates with response pattern [429, 429, 200, 429, 429].
+    # The 200 at position 3 resets the streak from 2 back to 0. Two more
+    # 429s afterwards bring the streak back to 2 — never 3 — so the
+    # loop runs to completion.
+    #
+    # Hand arithmetic:
+    #   repos_attempted = 5
+    #   repos_cached    = 1   (the 200 at repo 300)
+    #   repos_skipped   = 4   (four 429s)
+    #   outcome         = "success"
+    bq = FakeBQClient(candidate_set={100, 200, 300, 400, 500})
+    headers = _ratelimit_headers(remaining=5000)
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            100: (429, headers, b""),
+            200: (429, headers, b""),
+            300: (200, headers, _body_200("Python")),
+            400: (429, headers, b""),
+            500: (429, headers, b""),
+        }
+    )
+    clock = FakeClock(current=_NOW)
+
+    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert report.outcome == "success", (
+        f"a 200 between 429s resets the streak; got {report.outcome!r}"
+    )
+    assert report.repos_attempted == 5
+    assert report.repos_cached == 1
+    assert report.repos_skipped == 4
+    assert gh.calls == [100, 200, 300, 400, 500]
+    # Red against stubs: current impl ignores `clock` entirely. A real
+    # streak-tracking impl still consults the clock each iteration for
+    # the budget check, even on a run that completes successfully.
+    assert len(clock.now_calls) > 0, (
+        "orchestrator should consult clock.now() when a clock is provided"
+    )
+
+
+@pytest.mark.parametrize("reset_status", [200, 404, 403, 500])
+def test_any_non_429_status_resets_the_streak(reset_status: int) -> None:
+    # Streak reset is "any non-429", not "only 200". 403, 404, 500 all
+    # reset too. Pattern: [429, 429, <reset_status>, 429, 429] — 5
+    # candidates, no bailout, loop completes.
+    headers = _ratelimit_headers(remaining=5000)
+    # 200 needs a JSON body with a 'language' key; other statuses can
+    # use an empty body.
+    reset_body = _body_200("Python") if reset_status == 200 else b""
+    bq = FakeBQClient(candidate_set={100, 200, 300, 400, 500})
+    gh = FakeGitHubFetcher(
+        responses_by_repo_id={
+            100: (429, headers, b""),
+            200: (429, headers, b""),
+            300: (reset_status, headers, reset_body),
+            400: (429, headers, b""),
+            500: (429, headers, b""),
+        }
+    )
+    clock = FakeClock(current=_NOW)
+
+    report = _call_run_once_with_clock(clock=clock, bq_client=bq, github_fetcher=gh)
+
+    assert isinstance(report, RunReport), (
+        "run_language_once stub should return a RunReport; got None"
+    )
+    assert report.outcome == "success", (
+        f"non-429 status {reset_status} should reset the 429 streak;"
+        f" got outcome={report.outcome!r}"
+    )
+    assert report.repos_attempted == 5
+    assert gh.calls == [100, 200, 300, 400, 500]
+    # Red against stubs: current impl ignores `clock`. Any streak-aware
+    # impl still uses the clock per iteration for the budget check.
+    assert len(clock.now_calls) > 0, (
+        "orchestrator should consult clock.now() when a clock is provided"
+    )
