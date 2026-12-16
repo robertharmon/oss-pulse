@@ -26,3 +26,19 @@ models:
     # Walking-skeleton model; replaced by real staging/core/mart configs in M4.
     hello:
       +materialized: table
+
+seeds:
+  oss_pulse:
+    # Suppression lists are small, append-only, read on every build.
+    # `quote_columns: false` keeps the loaded column names bare so dbt
+    # tests reference them by their CSV header verbatim.
+    +quote_columns: false
+    # cost_model §10 labels on every billable op — seed loads bill the
+    # 10 MB per-query minimum for the staging DDL dbt emits.
+    +labels:
+      # OSP_ENV is required — no default, matching DECISIONS §6 and
+      # DBT_RAW_DATASET's fail-fast posture above. A bare `env=`
+      # label would make prod and dev runs indistinguishable in
+      # billing.
+      component: dbt
+      env: "{{ env_var('OSP_ENV') }}"

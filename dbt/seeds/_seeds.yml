@@ -1,0 +1,53 @@
+# Seed schemas for the two suppression lists (docs/security.md §2.2,
+# data_contract.md §4.2 rule 1). A removal request appends one numeric
+# ID row and the next build drops that actor's / repo's events in
+# `stg_events`.
+#
+# The seeds hold IDs only (no logins, no repo names) per security.md
+# §2.2: the seeds are the one place a suppressed person is kept, and
+# they must carry the least-reversible identifier GitHub emits.
+#
+# **Sentinel row `-1`.** Each seed starts with a single reserved row
+# (`actor_id = -1` / `repo_id = -1`). GitHub's numeric IDs are always
+# positive INT64, so `-1` can never collide with a real suppression,
+# and the `stg_events` LEFT JOIN against these seeds never matches on
+# it. The sentinel exists because dbt-bigquery's `load_table_from_dataframe`
+# seed loader doesn't always materialize a physical table from a
+# header-only CSV: the load reports "INSERT 0" successfully, but the
+# table isn't created and every downstream test (and every real-run
+# `ref('actor_suppressions')`) fails with "Table not found". One
+# reserved row forces the materialization path; appending real
+# removal-request IDs later doesn't disturb it.
+version: 2
+
+seeds:
+  - name: actor_suppressions
+    description: >
+      Numeric GitHub `actor.id` values whose events `stg_events` drops
+      before any downstream join (data_contract.md §4.2 rule 1).
+      Removal-request destination (security.md §2.2). Append-only.
+    config:
+      column_types:
+        actor_id: INT64
+    columns:
+      - name: actor_id
+        description: GitHub's numeric `actor.id`.
+        data_tests:
+          - not_null
+          - unique
+
+  - name: repo_suppressions
+    description: >
+      Numeric GitHub `repo.id` values whose events `stg_events` drops
+      before any downstream join (data_contract.md §4.2 rule 1). Same
+      removal-request flow as actor_suppressions (security.md §2.2).
+      Append-only.
+    config:
+      column_types:
+        repo_id: INT64
+    columns:
+      - name: repo_id
+        description: GitHub's numeric `repo.id`.
+        data_tests:
+          - not_null
+          - unique

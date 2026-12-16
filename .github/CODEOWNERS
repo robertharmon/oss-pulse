@@ -35,6 +35,9 @@
 /dbt/package-lock.yml           @robertharmon
 /dbt/**/schema.yml              @robertharmon
 /dbt/**/_unit_tests.yml         @robertharmon
+/dbt/**/sources.yml             @robertharmon
+/dbt/**/_seeds.yml              @robertharmon
+/dbt/profiles.yml               @robertharmon
 /dbt/tests/                     @robertharmon
 /dbt/seeds/                     @robertharmon
 
