@@ -320,3 +320,143 @@ unit_tests:
           is_issue_opened: false
           is_issue_closed: false
           is_fork: false
+
+  # ──────────────────────────────────────────────────────────────────
+  # 10. dim_repos — `primary_language` is pulled from the
+  # `repo_primary_language` cache when a cache row exists for the repo
+  # (contract §5.7). Red proof: the stub emits a canary row with
+  # `repo_id=0`, `repo_name='stub/canary'`, `primary_language=NULL`;
+  # expected row pins `repo_id=100`, `repo_name='octocat/repo'`,
+  # `primary_language='Python'`, so the assertions fire.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_dim_repos_primary_language_populated_when_cache_has_row
+    model: dim_repos
+    given:
+      - input: ref('stg_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            first_seen_at: "2026-11-10 10:00:00+00"
+            last_seen_at: "2026-11-10 14:00:00+00"
+      - input: source('analytics', 'repo_primary_language')
+        format: dict
+        rows:
+          - repo_id: 100
+            primary_language: "Python"
+            fetched_at: "2026-11-10 00:00:00+00"
+            http_status: 200
+            not_found: false
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          primary_language: "Python"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 11. dim_repos — `primary_language` is NULL when no row exists in
+  # the `repo_primary_language` cache for the repo (contract §5.7
+  # "a repo with no cache row stays NULL"). Pins the LEFT JOIN
+  # fallback.
+  #
+  # Red proof: the stub emits `repo_id=0` only; expected row pins
+  # `repo_id=200`, which doesn't match, so the ID assertion fires.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_dim_repos_primary_language_null_when_no_cache_row
+    model: dim_repos
+    given:
+      - input: ref('stg_repos')
+        format: dict
+        rows:
+          - repo_id: 200
+            repo_name: "octocat/other-repo"
+            first_seen_at: "2026-11-10 10:00:00+00"
+            last_seen_at: "2026-11-10 14:00:00+00"
+      - input: source('analytics', 'repo_primary_language')
+        format: dict
+        rows: []
+    expect:
+      format: dict
+      rows:
+        - repo_id: 200
+          primary_language: null
+
+  # ──────────────────────────────────────────────────────────────────
+  # 12. dim_repos — `repo_name`, `first_seen_at`, `last_seen_at` are
+  # pass-through from `stg_repos` (contract §5.2). Cache state is
+  # irrelevant here (empty cache; `primary_language` would be NULL).
+  #
+  # Red proof: the stub emits `repo_name='stub/canary'` with timestamps
+  # at 2026-12-16 12:00; expected row pins different values, so the
+  # assertions fire.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_dim_repos_passes_through_stg_columns
+    model: dim_repos
+    given:
+      - input: ref('stg_repos')
+        format: dict
+        rows:
+          - repo_id: 300
+            repo_name: "owner/passthrough"
+            first_seen_at: "2026-11-01 08:00:00+00"
+            last_seen_at: "2026-11-15 22:00:00+00"
+      - input: source('analytics', 'repo_primary_language')
+        format: dict
+        rows: []
+    expect:
+      format: dict
+      rows:
+        - repo_id: 300
+          repo_name: "owner/passthrough"
+          first_seen_at: "2026-11-01 08:00:00+00"
+          last_seen_at: "2026-11-15 22:00:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 13. dim_actors — all four columns pass through from `stg_actors`
+  # (contract §5.2). No external enrichment analogous to
+  # `dim_repos.primary_language`.
+  #
+  # Red proof: the stub emits `actor_id=0`, `actor_login='stub-canary'`;
+  # expected row pins `actor_id=1001`, `actor_login='alice'`, so the
+  # assertions fire.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_dim_actors_passes_through_from_stg_actors
+    model: dim_actors
+    given:
+      - input: ref('stg_actors')
+        format: dict
+        rows:
+          - actor_id: 1001
+            actor_login: "alice"
+            first_seen_at: "2026-11-05 09:00:00+00"
+            last_seen_at: "2026-11-14 18:30:00+00"
+    expect:
+      format: dict
+      rows:
+        - actor_id: 1001
+          actor_login: "alice"
+          first_seen_at: "2026-11-05 09:00:00+00"
+          last_seen_at: "2026-11-14 18:30:00+00"
+
+  # ──────────────────────────────────────────────────────────────────
+  # 14. dim_actors — empty input yields empty output. Regression guard
+  # for the degenerate case.
+  #
+  # Red proof: the canary stub hard-codes a single row that doesn't
+  # read `stg_actors`, so against an empty stg_actors fixture it still
+  # emits `actor_id=0`. Expecting 0 rows → fails against the stub on
+  # row-count. (If a future implementation driven by stg_actors returns
+  # 0 rows here for free, the test is vacuous for that implementation —
+  # flagged as per the A3-style ambiguity notes at the end of this file
+  # rather than resolved here.)
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_dim_actors_empty_input_empty_output
+    model: dim_actors
+    given:
+      - input: ref('stg_actors')
+        format: dict
+        rows: []
+    expect:
+      format: dict
+      rows: []

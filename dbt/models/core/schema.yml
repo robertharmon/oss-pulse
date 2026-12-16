@@ -1,10 +1,6 @@
-# fct_events contract (§5.1). Not a mart but downstream marts bind
-# against this schema, so tests here are the floor.
-#
-# Note on `relationships`: contract §5.1 says the FKs point at
-# `dim_actors` / `dim_repos`. Those dims don't exist yet (next PR);
-# interim relationships point at `stg_actors` / `stg_repos`, which
-# have the same PKs by construction. Swap when the dims land.
+# core/ schemas — fct_events and the two dims (§5.1, §5.2). Not a
+# mart layer, but downstream marts bind against these, so tests here
+# are the floor.
 version: 2
 
 models:
@@ -25,18 +21,18 @@ models:
       - name: created_at
         data_tests: [not_null]
       - name: actor_id
-        description: FK — points at stg_actors until dim_actors lands.
+        description: FK → dim_actors (contract §5.1).
         data_tests:
           - not_null
           - relationships:
-              to: ref('stg_actors')
+              to: ref('dim_actors')
               field: actor_id
       - name: repo_id
-        description: FK — points at stg_repos until dim_repos lands.
+        description: FK → dim_repos (contract §5.1).
         data_tests:
           - not_null
           - relationships:
-              to: ref('stg_repos')
+              to: ref('dim_repos')
               field: repo_id
       - name: is_star
         data_tests: [not_null]
@@ -51,4 +47,33 @@ models:
       - name: is_issue_closed
         data_tests: [not_null]
       - name: is_fork
+        data_tests: [not_null]
+
+  - name: dim_repos
+    description: >
+      One row per repo (contract §5.2). `repo_name` + bracket from
+      `stg_repos`; `primary_language` left-joined from the
+      language-lookup cache (§5.7). Kept across builds via merge.
+    columns:
+      - name: repo_id
+        data_tests: [not_null, unique]
+      - name: repo_name
+      - name: primary_language
+        description: Nullable — "unknown" category if NULL (§5.7).
+      - name: first_seen_at
+        data_tests: [not_null]
+      - name: last_seen_at
+        data_tests: [not_null]
+
+  - name: dim_actors
+    description: >
+      One row per actor (contract §5.2). Pass-through from `stg_actors`;
+      no external enrichment. Kept across builds via merge.
+    columns:
+      - name: actor_id
+        data_tests: [not_null, unique]
+      - name: actor_login
+      - name: first_seen_at
+        data_tests: [not_null]
+      - name: last_seen_at
         data_tests: [not_null]
