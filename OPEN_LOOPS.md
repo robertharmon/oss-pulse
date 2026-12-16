@@ -37,16 +37,6 @@ Status markers:
   `storage.Client` lifetime (the SDK has no `close`; GC cleans the
   urllib3 pool)" or route through a wrapper. Docs-only fix.
 
-- [ ] **s2 `load_hour` doesn't accept run-level labels; `RunConfig.labels`
-  only flow to the audit load job, not the raw load job.** Surfaced in
-  PR 2's review (2026-12-15). `load_hour`'s raw load carries its own
-  `{"component": ingest_run_id}` label today; cost_model §10's
-  `component` / `env` attribution breaks down for the raw-table load
-  job. Fix: grow `load_hour` to accept `labels: dict[str, str]`, merge
-  with the per-attempt label, and have `main()`'s `load_fn` plumb
-  `run_config.labels` in. Needs tests in s2's unit suite and the
-  spec-reconstructor's output check.
-
 - [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
   gymnastics when a signature-widening touches both a non-test file and
   its tests in different commits.** Surfaced in PR #153 (M4 b bq_io

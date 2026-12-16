@@ -221,11 +221,50 @@ class TestLoadHour:
             error_message=None,
         )
 
-    def test_happy_path_load_call_shape_pins_decorator_and_component_label(
+    def test_happy_path_labels_merge_component_env_plus_ingest_run_id(
         self,
     ) -> None:
-        # Pins cost_model.md §10 (``component`` label) and the FM-13 partition
-        # decorator format at the boundary between s2 and the BQ adapter.
+        # Pins cost_model.md §10 (``component`` + ``env`` labels on every
+        # billable op) merged with the per-attempt ``ingest_run_id`` pin,
+        # and the FM-13 partition decorator format at the s2/BQ seam.
+        expected_hour, now = _fresh_hour_and_now()
+        fake = FakeBQClient(
+            expiration_ms_return=THREE_DAYS_MS,
+            load_return=LoadJobOutcome(bq_load_job_id="job_abc", rows_loaded=12345),
+        )
+
+        load_hour(
+            gcs_uri=GCS_URI,
+            expected_hour=expected_hour,
+            ingest_run_id="run_001",
+            parquet_rows=12345,
+            raw_table_fqn=RAW_TABLE_FQN,
+            bq_client=fake,
+            now=now,
+            labels={"component": "ingest", "env": "dev"},
+        )
+
+        assert len(fake.load_calls) == 1
+        call = fake.load_calls[0]
+        assert call == {
+            "gcs_uri": GCS_URI,
+            "table_fqn": RAW_TABLE_FQN,
+            # 2026-12-07 10:00 UTC -> "$2026120710"
+            "partition_date": "$2026120710",
+            "labels": {
+                "component": "ingest",
+                "env": "dev",
+                "ingest_run_id": "run_001",
+            },
+        }
+
+    def test_load_hour_labels_default_none_produces_only_ingest_run_id(
+        self,
+    ) -> None:
+        # When the caller omits ``labels``, the merged dict passed to the
+        # BQ adapter must carry only the attempt pin — no stray
+        # ``component`` slot (the pre-fix behavior overwrote the
+        # cost_model.md §10 slot with ``ingest_run_id``).
         expected_hour, now = _fresh_hour_and_now()
         fake = FakeBQClient(
             expiration_ms_return=THREE_DAYS_MS,
@@ -243,14 +282,7 @@ class TestLoadHour:
         )
 
         assert len(fake.load_calls) == 1
-        call = fake.load_calls[0]
-        assert call == {
-            "gcs_uri": GCS_URI,
-            "table_fqn": RAW_TABLE_FQN,
-            # 2026-12-07 10:00 UTC -> "$2026120710"
-            "partition_date": "$2026120710",
-            "labels": {"component": "run_001"},
-        }
+        assert fake.load_calls[0]["labels"] == {"ingest_run_id": "run_001"}
 
     @pytest.mark.failure_mode("FM-13")
     def test_fm13_refusal_sets_failed_and_never_calls_load(self) -> None:

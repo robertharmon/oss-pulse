@@ -5,8 +5,9 @@ Reads:  a Parquet blob in ``gs://osp-raw-events-<env>/`` that Stage 1
         ``parquet_rows`` count (from the s1 ``IngestResult``).
 Writes: one partition of ``osp_raw_<env>.raw_gharchive_events`` via a
         BigQuery load job with ``WRITE_TRUNCATE`` on the hour's partition,
-        the attempt's ``ingest_run_id`` as the job's ``component`` label,
-        and FM-13 / FM-14 handled.
+        a merged ``{component, env, ingest_run_id}`` labels dict (per
+        cost_model.md §10, with the attempt's ``ingest_run_id`` as the
+        per-load pin), and FM-13 / FM-14 handled.
 
 **Pure logic + Protocol seam.** This module declares a ``BQClient``
 Protocol and depends only on it, never on ``google-cloud-bigquery``.
@@ -21,7 +22,8 @@ Spec:
   would expire on arrival)
 - data_contract.md §4.6 FM-14 (``parquet_rows`` ≠ ``rows_loaded`` ->
   the attempt is recorded ``failed``)
-- cost_model.md §10 (``component`` label on every billable operation)
+- cost_model.md §10 (``component`` + ``env`` labels on every billable
+  operation; ``ingest_run_id`` pins the specific load attempt)
 """
 
 from __future__ import annotations
@@ -129,6 +131,7 @@ def load_hour(
     raw_table_fqn: str,
     bq_client: BQClient,
     now: datetime,
+    labels: dict[str, str] | None = None,
 ) -> S2Result:
     """Load the hour's Parquet into ``raw_gharchive_events``.
 
@@ -138,9 +141,13 @@ def load_hour(
        human-readable ``error_message`` — the caller never issues the
        load job.
     2. Call ``bq_client.load_parquet_from_gcs`` with the hour's
-       partition decorator and a ``component`` label set to the
-       attempt's ``ingest_run_id`` (cost_model.md §10 ties billing to
-       the attempt).
+       partition decorator and a merged labels dict for cost_model.md
+       §10 attribution: ``{**labels, "ingest_run_id": ingest_run_id}``.
+       ``labels`` carries the run-level ``{"component": "ingest",
+       "env": "<env>"}`` (DECISIONS §4) from the orchestrator;
+       ``ingest_run_id`` keeps the attempt pinned so a specific load
+       job stays identifiable in billing. ``labels=None`` preserves
+       the pre-fix single-slot behavior until the impl commit lands.
     3. Reconcile: if ``LoadJobOutcome.rows_loaded != parquet_rows``,
        return ``S2Result(outcome='failed', failure_mode='FM-14', ...)``
        with the mismatch quoted in ``error_message``. The rows stay in
@@ -177,7 +184,7 @@ def load_hour(
         gcs_uri=gcs_uri,
         table_fqn=raw_table_fqn,
         partition_date=partition_decorator_for_hour(expected_hour),
-        labels={"component": ingest_run_id},
+        labels={**(labels or {}), "ingest_run_id": ingest_run_id},
     )
 
     if load_outcome.rows_loaded != parquet_rows:
