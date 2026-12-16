@@ -43,12 +43,17 @@ Spec:
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
-from osp_language.run_once import RunConfig, RunReport
+from google.cloud import bigquery
+
+from osp_language.bq_io import BigQueryAdapter
+from osp_language.http_fetcher import HttpGitHubFetcher
+from osp_language.run_once import RunConfig, RunReport, run_language_once
 
 
 class MissingEnvVarError(RuntimeError):
@@ -81,6 +86,13 @@ class EnvConfig:
     staging_fqn: str
 
 
+def _required(env_mapping: Mapping[str, str], name: str) -> str:
+    value = env_mapping.get(name, "")
+    if not value:
+        raise MissingEnvVarError(f"{name} is required but unset or empty")
+    return value
+
+
 def parse_env(env_mapping: Mapping[str, str]) -> EnvConfig:
     """Read env vars into an ``EnvConfig``, applying DECISIONS §4
     defaults for the optional FQNs.
@@ -90,7 +102,36 @@ def parse_env(env_mapping: Mapping[str, str]) -> EnvConfig:
     or empty required var, ``InvalidEnvVarError`` for a bad
     ``OSP_ENV`` value.
     """
-    raise NotImplementedError
+    project_id = _required(env_mapping, "OSP_PROJECT_ID")
+    env = _required(env_mapping, "OSP_ENV")
+    if env not in _VALID_ENVS:
+        raise InvalidEnvVarError(
+            f"OSP_ENV must be one of {sorted(_VALID_ENVS)}, got {env!r}"
+        )
+    github_token = _required(env_mapping, "OSP_GITHUB_TOKEN")
+
+    user_agent = env_mapping.get("OSP_USER_AGENT") or _DEFAULT_USER_AGENT
+    source_fqn = (
+        env_mapping.get("OSP_SOURCE_TABLE_FQN")
+        or f"{project_id}.osp_analytics_{env}.fct_events"
+    )
+    cache_fqn = (
+        env_mapping.get("OSP_CACHE_TABLE_FQN")
+        or f"{project_id}.osp_analytics_{env}.repo_primary_language"
+    )
+    staging_fqn = (
+        env_mapping.get("OSP_STAGING_TABLE_FQN")
+        or f"{project_id}.osp_analytics_{env}.repo_primary_language__staging"
+    )
+    return EnvConfig(
+        project_id=project_id,
+        env=env,
+        github_token=github_token,
+        user_agent=user_agent,
+        source_fqn=source_fqn,
+        cache_fqn=cache_fqn,
+        staging_fqn=staging_fqn,
+    )
 
 
 def build_run_config(env_config: EnvConfig) -> RunConfig:
@@ -100,7 +141,13 @@ def build_run_config(env_config: EnvConfig) -> RunConfig:
     ``env=<OSP_ENV>``. Lookback stays at the ADR 0006 §3 default of
     90 days.
     """
-    raise NotImplementedError
+    return RunConfig(
+        source_fqn=env_config.source_fqn,
+        cache_fqn=env_config.cache_fqn,
+        staging_fqn=env_config.staging_fqn,
+        labels={"component": "language", "env": env_config.env},
+        cutoff_days=90,
+    )
 
 
 def exit_code_for_report(report: RunReport) -> int:
@@ -111,7 +158,9 @@ def exit_code_for_report(report: RunReport) -> int:
     outcome returns ``1``. Transport exceptions don't reach this
     function (they propagate out of ``main()`` per DECISIONS §6).
     """
-    raise NotImplementedError
+    if report.outcome in {"success", "no_candidates"}:
+        return 0
+    return 1
 
 
 def main(
@@ -125,7 +174,26 @@ def main(
     ``datetime.now(UTC)``. Both are injectable so the integration test
     can pin them without monkey-patching.
     """
-    raise NotImplementedError
+    env_map = env_mapping if env_mapping is not None else os.environ
+    at = now if now is not None else datetime.now(UTC)
+
+    env_config = parse_env(env_map)
+    run_config = build_run_config(env_config)
+
+    github_fetcher = HttpGitHubFetcher(
+        token=env_config.github_token, user_agent=env_config.user_agent
+    )
+
+    with bigquery.Client(project=env_config.project_id) as bq_client:
+        adapter = BigQueryAdapter(bq_client)
+        report = run_language_once(
+            now=at,
+            config=run_config,
+            bq_client=adapter,
+            github_fetcher=github_fetcher,
+        )
+
+    return exit_code_for_report(report)
 
 
 if __name__ == "__main__":  # pragma: no cover — invoked by `python -m osp_language`

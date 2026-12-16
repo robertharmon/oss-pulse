@@ -36,6 +36,8 @@ Spec:
 
 from __future__ import annotations
 
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -85,7 +87,33 @@ class HttpGitHubFetcher:
         4xx/5xx responses return the triple with the error status; only
         transport-level failures (DNS, connection reset) propagate.
         """
-        raise NotImplementedError
+        # S310 rationale: ruff flags urllib.request.Request on an
+        # f-string URL because `file:` / custom schemes could slip in.
+        # Here `_API_BASE_URL` is a module-level `https://` constant and
+        # `repo_id: int` can't carry a scheme, so no untrusted-scheme
+        # risk exists.
+        request = urllib.request.Request(  # noqa: S310
+            f"{_API_BASE_URL}/repositories/{repo_id}",
+            headers={
+                "Authorization": f"Bearer {self._token}",
+                "User-Agent": self._user_agent,
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": _API_VERSION,
+            },
+        )
+        opener = self._http_opener or urllib.request.urlopen
+        try:
+            with opener(request) as response:
+                return (
+                    response.status,
+                    dict(response.headers),
+                    response.read(),
+                )
+        except urllib.error.HTTPError as error:
+            # urllib raises on 4xx/5xx by default; FM-16 routing wants
+            # the raw triple so parse_response can handle 404 vs 403 vs
+            # 5xx distinctly. Unwrap and return.
+            return (error.code, dict(error.headers), error.read())
 
 
 __all__ = ["HttpGitHubFetcher", "HttpOpener"]
