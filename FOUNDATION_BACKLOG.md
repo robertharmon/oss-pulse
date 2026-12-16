@@ -299,8 +299,17 @@ months. Any surface misconfigured gets caught here, with nothing at stake.
   function and a passing unit test. Done when: lint, typecheck, and test
   pass in CI.
 
-- [ ] **D2. Hello-world dbt model** — a `SELECT 1 AS n` model in a sandbox
+- [x] **D2. Hello-world dbt model** — a `SELECT 1 AS n` model in a sandbox
   dataset. Done when: `dbt build` runs in CI against the dev dataset.
+  - **Done 2026-12-03 (verified green 2026-12-16):** scaffold landed in
+    PR #61 (Session 10) — `dbt/dbt_project.yml`, env-driven
+    `dbt/profiles.yml` (`DBT_PROJECT`, `DBT_DATASET`), `models/hello/
+    hello_world.sql`, and the `dbt-build-dev` CI job authenticating via
+    Workload Identity Federation (`vars.GCP_DEV_WIF_PROVIDER` +
+    `vars.GCP_DEV_CI_SA`) — no key files. Job ran green on the first
+    build, auto-creating `osp_analytics_dev` bare (which ADR 0008 Step
+    7 later imported). Confirmed still green on PR #166 (ci/dbt-build-dev
+    green, 29s). Tracker flipped from `[ ]` to `[x]` in Session 26.
 
 - [ ] **D3. Hello-world Terraform change** — a label update on the data
   bucket, opened as a PR. Done when: the PR shows a `terraform plan` diff,
@@ -361,3 +370,4 @@ The foundation phase is complete. oss-pulse moves from "scaffolding only" to
 | 2026-12-14 | ADR 0008 §Implementation plan step 6 (Import PR 4 — dev IAM bindings) done. All 11 dev IAM bindings imported in one pass (author owner, 3× builder, 3× CI, 4× killswitch). **Zero drift** — Session 09's bindings matched Terraform's declarations exactly, no `-target` apply needed. Final plan clean. Steps 1–6 of ADR 0008 §Implementation plan complete; Steps 7–8 (dataset creates + any remaining dev-aliased resources) remain. |
 | 2026-12-14 | ADR 0008 §Implementation plan step 7 (Dev apply 1 — datasets) done. `osp_analytics_dev` imported (dbt's hello-world had created it bare in Session 10); `osp_raw_dev` and `osp_staging_dev` created fresh via `terraform apply -target=…`. First dev resources Terraform *created* (not just adopted). **Unblocks M3 s2, M3 `raw_ingest_audit` BQ wrapper, M4 language-lookup sub-item (b), and D2** — the whole dev-BQ cohort that's been waiting. |
 | 2026-12-14 | ADR 0008 §Implementation plan step 8 (Dev apply 2 — remaining) done. `google_pubsub_topic.budget_dev` imported (labels reconciled via apply) and `google_cloud_run_service_iam_member.killswitch_dev_self_invoker` imported (zero drift). Final dev plan: 0 changes, 0 destroys. **ADR 0008 §Implementation plan dev-side complete — all 8 steps.** ADR status flipped `Proposed` → `Accepted`. Only Step 4b (dev `cloud-run-source-deploy` Artifact Registry repo) remains deferred, auto-provisioning on first `gcloud run jobs deploy --source` to dev. |
+| 2026-12-16 | **D2 closed retroactively.** Scaffold + CI job have been live since 2026-12-03 (Session 10, PR #61) and the `ci/dbt-build-dev` job has been green on every PR since. Tracker was stale; flipped `[ ]` → `[x]` after verifying on PR #166 (29s, green). No new code — the D2 work was done when dbt's hello-world first auto-created `osp_analytics_dev` bare (which ADR 0008 Step 7 later imported into Terraform state). |

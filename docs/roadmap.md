@@ -166,8 +166,12 @@ identity) → kill switch live → anything that queries dev BigQuery.
 
   (Ingest runtime is measured in M3; Cloud Run runtime and image sizes at
   the cutover.)
-- [~] **D1, D2, D4:** (D1 and D4 done; D2 needs dev BigQuery) a hello-world Python module and dbt model pass CI
+- [x] **D1, D2, D4:** a hello-world Python module and dbt model pass CI
   against dev; a deliberate lint failure turns CI red, then green.
+  (D1, D4 done 2026-11-18. D2 scaffold + CI job done 2026-12-03 in
+  PR #61 (Session 10), green on first build — auto-creating
+  `osp_analytics_dev` that ADR 0008 Step 7 later imported;
+  green-still verified on PR #166 2026-12-16.)
 
 **Needs the author:** Parts 1–2, deploying the dev kill switch, making
 checks required, the settings deny rules, and CODEOWNERS approvals.
@@ -439,3 +443,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-14 | **M3 s2 end-to-end green against dev BQ** (Session 20, PRs #140–#143). `BigQueryAdapter` landed with 12 unit tests + 1 integration test (`1 passed in 10.14s`). Terraform's first `google_bigquery_table` resources — `raw_gharchive_events` + `raw_ingest_audit`, prod + dev. Contract §4.1 `payload` type JSON → STRING (pyarrow has no JSON dtype; `JSON_VALUE` accepts STRING so dbt extraction is prose-only). Red-proof extended to exempt `tests/integration/` (mirrors `tests/adversarial/`). M3 s1+s2 bullet done-criteria WRITE_TRUNCATE and `component` label met; "reload same hour unchanged" and s2 runtime measurement still pending — top-level `[ ]` stays. |
 | 2026-12-14 | **M3 `raw_ingest_audit` adapter layer end-to-end green against dev BQ** (Session 21, PRs #145–#146). New `AuditBQClient` Protocol in `raw_ingest_audit.py`; `BigQueryAdapter` grows `fetch_prior_attempts` (`tabledata.list` + Python filter) and `append_audit_row` (`load_table_from_json`, WRITE_APPEND, schema derived from `AUDIT_SCHEMA` via `_PA_TO_BQ_TYPE` map). 13 unit tests with hand-rolled fakes + 1 integration test (`1 passed in 23.89s` in Cloud Shell). Pattern now applied twice (S20 s2 + S21 audit) — Protocol-first seam from S16 holds. M3 `raw_ingest_audit` bullet's two concrete sub-items (BQ load-job wrapper + priors reader) are done; orchestrator wire-up (hour-loop → s1→s2→audit-append chain) still pending, so `[~]` stays. |
 | 2026-12-15 | **M3 orchestrator wire-up landed and proven end-to-end** (Session 22, PRs #148–#151). PR #148 `run_once` pure-logic orchestrator (13 unit tests; FM-18 §4.6 decision caught at review — caught exceptions write no audit row). PR #149 `__main__` Cloud Run entrypoint (14 unit tests, 17 items parametrized; first env-var surface in the repo: `OSP_PROJECT_ID` + `OSP_ENV` required, FQN/bucket overrides optional per DECISIONS §4). PR #150 Session 22 doc. PR #151 dev-BQ integration test (`1 passed in 109.60s` in Cloud Shell; throwaway tables via `CREATE TABLE … LIKE`, 24 seeded success rows collapse the retry set so only prev_hour runs, FM-14 reconciliation asserted). **M3 s1+s2 and `raw_ingest_audit` bullets flip from `[~]` to `[x]`** — M3 code-complete; deploy wire-up (Cloud Run `command`, first `--source` build) waits on cutover. |
+| 2026-12-16 | **D2 closed retroactively** (Session 26). Scaffold + `dbt-build-dev` CI job have been live since 2026-12-03 (Session 10, PR #61) and green on every PR since. Trackers lagged two weeks; M2's `D1, D2, D4` bullet flipped `[~]` → `[x]`. Confirmed via `gh pr checks 166` — `ci/dbt-build-dev` green at 29s. Next M4 work (staging / core / dim models) can now layer onto the existing `dbt/` scaffold rather than scaffolding from zero. |
