@@ -6,11 +6,13 @@
 # pins at least one column to a value the stub does not emit, so the
 # test fails its assertion against the stub.
 #
-# Time windows note. Three of the four marts filter on
-# `current_date() - INTERVAL N DAY` (trailing 7d, 30d, 90d). CI runs on
-# a moving clock, so fixture event timestamps are pinned to late 2099
-# (`2099-11-10 ...`) — far enough in the future that the trailing-N-day
-# window still covers them regardless of when CI executes. This is
+# Time windows note. Three of the four marts filter on a trailing
+# window ending at the mart's as-of date (7d/30d/90d). The marts
+# resolve that as-of date from the `mart_as_of_date` dbt var, falling
+# back to `current_date()` in prod. Fixture event timestamps here are
+# pinned to late 2099 (`2099-11-10 ...`), and each time-windowed test
+# sets `overrides.vars.mart_as_of_date: "2099-11-10"` so the trailing
+# window lands on those fixtures regardless of when CI runs. This is
 # deliberate; the 2099 timestamps are not a typo.
 #
 # dbt unit-tests live in their own file per ways §3.1 — never mixed
@@ -32,6 +34,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_trending_repos_7d_counts_from_fct_events
     model: mart_trending_repos
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -97,6 +102,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_trending_repos_wow_delta_subtracts_prior_week
     model: mart_trending_repos
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -174,6 +182,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_trending_repos_empty_fct_events_empty_output
     model: mart_trending_repos
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -416,6 +427,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_contributor_concentration_gini_worked_case
     model: mart_contributor_concentration
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -493,6 +507,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_contributor_concentration_single_opener_gini_zero
     model: mart_contributor_concentration
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -583,6 +600,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_contributor_concentration_excludes_repos_with_no_pr_opens
     model: mart_contributor_concentration
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -621,6 +641,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_time_of_day_activity_buckets_events_by_hour_and_language
     model: mart_time_of_day_activity
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -675,6 +698,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_time_of_day_activity_null_language_grouped_as_unknown
     model: mart_time_of_day_activity
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
@@ -716,6 +742,9 @@ unit_tests:
   # ──────────────────────────────────────────────────────────────────
   - name: test_mart_time_of_day_activity_pct_sums_to_100_per_language_bucket
     model: mart_time_of_day_activity
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
     given:
       - input: ref('fct_events')
         format: dict
