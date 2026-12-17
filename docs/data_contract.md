@@ -281,9 +281,11 @@ backfill, debugging, and schema-drift detection.
 - **Materialization:** a **view** over `raw_gharchive_events` ∪
   `raw_gharchive_events_backfill` (ADR 0003 §3). A stored table would
   expire old backfilled days as they were written, and would duplicate
-  raw's payload bytes. Its dedupe partitions by `(event_hour, event_id)`,
-  equivalent because copies of an event share an hour (FM-09), so date
-  filters prune raw's partitions.
+  raw's payload bytes. Its dedupe partitions by
+  `(date(created_at), event_id)` — one row kept per `event_id` per day,
+  matching rule 3 below. Practically equivalent to partitioning by
+  `(event_hour, event_id)` because copies of an event share an hour
+  (FM-09), so date filters still prune raw's partitions.
 - **Retention:** none of its own; it shows what raw and the backfill twin
   hold.
 - **Freshness target:** 28h. Built once a day for the previous UTC day;
