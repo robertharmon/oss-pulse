@@ -231,11 +231,18 @@ jobs:
           --select resource_type:unit_test
 
   dbt-build-empty:
-    # PR-tier (B11 M4): `dbt build --empty` compiles every model and
+    # PR-tier (B11 M4): `dbt run --empty` compiles every model and
     # runs its SQL with LIMIT 0. Catches schema / SQL errors + the
     # contract-column shape without scanning data. BQ's 10 MiB per-query
-    # floor applies, so cost is ~N × 10 MiB (< 100 MiB total at current
-    # DAG size — well inside the PR-tier daily budget).
+    # floor applies to each model (~9 queries at current DAG size ≈
+    # 90 MiB per run), well inside the PR-tier daily budget.
+    #
+    # NOT `dbt build --empty`: build would also re-run every data test
+    # (115) and unit test (60) with LIMIT 0 — 190 queries × 10 MiB
+    # = ~1.9 GiB per PR, as expensive as the full merge-tier job. Unit
+    # tests already run in `dbt-pr-check` (no BQ); data tests run in
+    # `dbt-build-dev` on merge. Scoping to `dbt run` on PR tier keeps
+    # the pre-merge schema check cheap without losing signal.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
@@ -258,9 +265,9 @@ jobs:
       - run: uv sync --locked
       - name: dbt deps
         run: uv run dbt deps --project-dir dbt
-      - name: dbt build --empty (schema check, LIMIT 0 per model)
+      - name: dbt run --empty (schema check, LIMIT 0 per model)
         run: >-
-          uv run dbt build --empty --project-dir dbt --profiles-dir dbt
+          uv run dbt run --empty --project-dir dbt --profiles-dir dbt
           --target dev
 
   dbt-build-dev:
