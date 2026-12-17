@@ -91,7 +91,13 @@ def parse_ndjson_gz(data: bytes) -> list[dict[str, Any]]:
     """
     text = gzip.decompress(data).decode("utf-8")
     events: list[dict[str, Any]] = []
-    for line in text.splitlines():
+    # Split on \n only. str.splitlines() also splits on other Unicode line
+    # boundaries (LINE SEPARATOR U+2028, PARAGRAPH SEPARATOR U+2029, NEL
+    # U+0085, \v, \f, \x1c..\x1e) which are legal inside JSON strings — GH
+    # Archive events routinely carry them in commit messages, issue titles
+    # and PR descriptions. NDJSON is \n-delimited (module docstring), so
+    # split("\n") is the correct scan.
+    for line in text.split("\n"):
         if not line:
             continue
         parsed = json.loads(line)
