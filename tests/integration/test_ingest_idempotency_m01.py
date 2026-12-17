@@ -105,12 +105,21 @@ def test_ingest_same_hour_twice_preserves_raw_rows_and_content_checksum() -> Non
     project = os.environ["OSP_DEV_PROJECT"]
     bucket_name = "osp-raw-events-dev"
 
-    # Pin ``now`` so ``prev_hour`` is wall-clock minus ~3 hours: GH
-    # Archive publishes at :05-:06 past the hour so the file is live;
-    # ~3h ago is safely inside the 3-day raw-partition retention so
-    # FM-13 doesn't trip. Same hour-choice justification as
-    # test_main_entrypoint_integration.py.
-    now_arg = datetime.now(UTC) - timedelta(hours=2)
+    # Pin ``now`` so ``prev_hour`` lands ``hours_back`` hours ago.
+    # Default 3: GH Archive publishes at :05-:06 past the hour so the
+    # file is live at ~3h; ~3h ago is safely inside the 3-day
+    # raw-partition retention so FM-13 doesn't trip. Same hour-choice
+    # justification as ``test_main_entrypoint_integration.py``.
+    #
+    # Overridable via ``OSP_M01_HOUR_OFFSET`` so the author can retry
+    # against a different source hour when a specific GH Archive hour
+    # hits a transient JSON parse hiccup without waiting on the wall
+    # clock. Range: 3..70 — 3 keeps the publish-window margin, 70 keeps
+    # the FM-13 3-day retention margin (72h minus a safety buffer).
+    hours_back = int(os.environ.get("OSP_M01_HOUR_OFFSET", "3"))
+    if not 3 <= hours_back <= 70:
+        raise ValueError(f"OSP_M01_HOUR_OFFSET={hours_back} must be between 3 and 70")
+    now_arg = datetime.now(UTC) - timedelta(hours=hours_back - 1)
     prev_hour = _truncate_to_hour(now_arg) - timedelta(hours=1)
     window_start = prev_hour - timedelta(hours=24)
 
