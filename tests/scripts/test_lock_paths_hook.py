@@ -52,8 +52,19 @@ def test_test_writer_writes_only_test_paths() -> None:
 
 def test_red_team_writes_only_adversarial_tests() -> None:
     assert _write("tests/adversarial/test_break.py", "red-team") is None
+    # Widened policy: red-team may also write dbt singular tests and
+    # dbt unit-test YAMLs beside the models they probe.
+    assert _write("dbt/tests/r08_whatever.sql", "red-team") is None
+    assert _write("dbt/models/marts/_unit_tests.yml", "red-team") is None
+    assert _write("dbt/models/staging/_unit_tests.yml", "red-team") is None
+    assert _write("dbt/models/core/_unit_tests.yml", "red-team") is None
+    # Still off-limits: the normal TDD test paths and any non-test code.
     assert _write("tests/ingest/test_hello.py", "red-team") is not None
     assert _write("ingest/src/osp_ingest/hello.py", "red-team") is not None
+    assert _write("tests/integration/test_x.py", "red-team") is not None
+    # Model SQL isn't red-team territory, even though the _unit_tests.yml
+    # beside it is.
+    assert _write("dbt/models/staging/stg_events.sql", "red-team") is not None
 
 
 def test_reviewer_writes_nothing() -> None:
