@@ -164,12 +164,28 @@ jobs:
           ${{ github.event.pull_request.base.sha }}
           ${{ github.event.pull_request.head.sha }}
 
-  # --- dbt (backlog D2). Walking-skeleton build against dev BigQuery.
-  # Authenticates via Workload Identity Federation (author_setup.md §2.5);
-  # no key files. The WIF attribute condition restricts to this repo and
-  # rejects `pull_request_target`, so a fork can't acquire a token.
+  # --- dbt (backlog D2, split into two tiers 2026-12-17 after the M4
+  # marts PR hit the DECISIONS §1 10 GiB/day BigQuery quota).
+  #
+  # Both tiers authenticate via Workload Identity Federation (author_setup.md
+  # §2.5); no key files. WIF attribute conditions restrict to this repo and
+  # reject `pull_request_target`.
+  #
+  # Cost model:
+  # - PR tier (`dbt-pr-check`): `dbt parse` (0 BQ) + `dbt test --select
+  #   resource_type:unit_test` (~45 queries × 10 MiB floor ≈ 450 MiB).
+  #   Catches Jinja/ref errors and pure-SQL logic regressions. Data tests
+  #   are deferred to merge — they'd need real data to be meaningful and
+  #   on empty dev tables they're ~1 GiB of 10 MiB floors signaling nothing.
+  # - Merge tier (`dbt-build-dev`): full `dbt build` (~1.66 GiB) on push to
+  #   `build/agentic` or `main`. Validates the complete DAG including every
+  #   schema/relationship/accepted_values test.
+  # - Day budget: PR tier fits ~20 runs; merge tier fits ~5 runs.
+  #   Combined ~2-3 PRs/day with review iterations comfortably.
 
-  dbt-build-dev:
+  dbt-pr-check:
+    # PR-tier: compile + unit tests. Data tests deferred to merge.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -189,5 +205,40 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEV_CI_SA }}
       - run: uv sync --locked
-      - name: dbt build (dev)
+      - name: dbt deps
+        run: uv run dbt deps --project-dir dbt
+      - name: dbt parse (compile, no BQ scans)
+        run: uv run dbt parse --project-dir dbt --profiles-dir dbt --target dev
+      - name: dbt unit tests (no data tests)
+        run: >-
+          uv run dbt test --project-dir dbt --profiles-dir dbt --target dev
+          --select resource_type:unit_test
+
+  dbt-build-dev:
+    # Merge-tier: full build + every data test. Fires on push to the
+    # integration branch and (post-cutover) main. Also runnable via
+    # workflow_dispatch for a pre-merge full check when needed.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # for WIF OIDC token exchange
+    env:
+      DBT_PROJECT: oss-pulse-dev-2026
+      DBT_DATASET: osp_analytics_dev
+      DBT_RAW_DATASET: osp_raw_dev
+      OSP_ENV: dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_CI_SA }}
+      - run: uv sync --locked
+      - name: dbt deps
+        run: uv run dbt deps --project-dir dbt
+      - name: dbt build (full)
         run: uv run dbt build --project-dir dbt --profiles-dir dbt --target dev
