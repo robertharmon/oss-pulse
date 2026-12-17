@@ -1,6 +1,6 @@
 # Decision Log
 
-> **26 sessions**, most recent 2026-12-16. A session-indexed history of
+> **27 sessions**, most recent 2026-12-17. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -35,6 +35,7 @@
 | 24 | 2026-12-15 | [M4 Language-Lookup Orchestrator End-to-End](Session24_20261215_m4_language_orchestrator.md) | Analytics & Modeling / Data Ingestion |
 | 25 | 2026-12-16 | [M4 Language-Lookup Hardening + OPEN_LOOPS Cleanup](Session25_20261216_m4_hardening_and_cleanup.md) | Analytics & Modeling / Data Ingestion |
 | 26 | 2026-12-16 | [M4 dbt Foundation: D2 Close, Sources + Seeds, stg_events](Session26_20261216_m4_dbt_foundation.md) | Analytics & Modeling / Foundation & Governance |
+| 27 | 2026-12-17 | [M4 Analytical Layer Complete + CI Tier Split](Session27_20261216_m4_analytical_layer.md) | Analytics & Modeling / Foundation & Governance |
 
 ---
 
@@ -983,6 +984,55 @@ decisions.
   (backfill-twin Terraform, contract doc drift); M4 dbt foundation
   is now real — next session can layer stg_repos/stg_actors or
   fct_events on top.
+- **S27** `M4 analytical layer complete + CI tier split` — Can the
+  three missing dbt layers (dim-feeders, fact, dims, marts) land in
+  one session, and what breaks if we try?
+  Five PRs. **#171** `stg_repos` + `stg_actors` paired dim-feeders
+  per contract §4.4 — `ANY_VALUE(col HAVING MAX created_at)` for
+  latest-seen natural key per PK, `MIN/MAX(created_at)` bracket.
+  Reviewer added `relationships` tests from `stg_events` (contract
+  §4.4) + Q2 for same-`created_at` tie-break ambiguity. **#172**
+  `fct_events` per contract §5.1 — 7 BOOL event-type flags over
+  `stg_events`, `COALESCE(..., FALSE)` on PR/Issue flags to flatten
+  NULL-propagation from nullable `payload_action`. Incremental +
+  insert_overwrite on daily `event_hour` partitions, 400-day
+  retention. Interim `relationships` → `stg_*` pending dims. Added
+  OPEN_LOOPS for the missing `is_incremental()` daily filter.
+  **#173** `dim_repos` + `dim_actors` per §5.2 + §5.7 — dim_repos
+  LEFT JOINs `analytics.repo_primary_language` cache for
+  primary_language (NULL = "unknown" per §5.7). Both incremental +
+  merge on PK with `full_refresh: false` so entities falling out of
+  the staging window survive. New `analytics` source with
+  column-typed schema + `on-run-start` hook creates the language
+  cache in dev (same backfill-twin pattern). fct_events FK
+  relationships flipped `stg_*` → `dim_*`. **#174 (first)** four
+  dashboard marts in one PR + dbt_utils for compound-PK
+  uniqueness + accepted_range. Gini worked case (3,1)→0.25
+  hand-verified. sqlfluff `.language` keyword exception scoped to
+  one word. `+full_refresh: false` hoisted to project root after
+  reviewer SF. **Then CI hit the 10 GiB/day BigQuery quota** — not
+  because scans are big (dev tables empty), because BQ's 10 MiB
+  per-query minimum × 166 ops per full build ≈ 1.66 GiB per run,
+  and the session had already consumed 4 full-DAG builds. Quota
+  reset is Pacific midnight (08:00 UTC), not UTC midnight — first
+  rerun also failed. **#175** CI tier split as structural fix:
+  `dbt-pr-check` (`dbt parse` + unit tests, ~450 MiB) fires on PR;
+  `dbt-build-dev` (full build, ~1.66 GiB) fires on push to
+  build/agentic or main. Trade-off made explicit: data tests defer
+  to merge, which on empty dev tables means ~zero lost signal.
+  `workflow_dispatch` escape hatch for pre-merge full checks.
+  **#174 (re-landed)** rebased onto post-split build/agentic.
+  First PR-tier run surfaced a real bug: time-windowed marts
+  (trending, concentration, time_of_day) filter on `current_date()`
+  but tests had pinned fixture event_hour to 2099-11-10 assuming
+  trailing windows extend forward — they extend backward.
+  Parameterized the three marts with a `mart_as_of_date` dbt var
+  (defaults to `current_date()`, unit tests override to '2099-11-10').
+  M4 analytical layer code-complete: 9 models (3 staging views + 3
+  core + 4 marts), 45 unit tests, 108+ data tests. Three dbt+BQ
+  learnings documented in session doc §9: per-query minimums drive
+  CI cost, source-schema introspection needs physical tables,
+  date-filtered models need var-overridable snapshot anchors.
 
 ## Subsystem: Orchestration & Observability
 
