@@ -818,6 +818,1053 @@ unit_tests:
           event_count_30d: 3
           pct_of_language_30d: 75.0
 
+  # ══════════════════════════════════════════════════════════════════
+  # METAMORPHIC TESTS (contract §5.9, M-02 through M-07). Each
+  # metamorphic is a pair (`_a` baseline, `_b` transformed) that
+  # together assert an invariant the single row expectations alone
+  # can't express. The invariant passes iff BOTH tests in the pair pass.
+  # M-04 is a single test — its invariant IS the expected output.
+  # ══════════════════════════════════════════════════════════════════
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-02: shifting every `created_at` and `run_date` by
+  # +1 day moves every `event_hour` and `as_of_date` by one day; every
+  # measure is unchanged (contract §5.9).
+  #
+  # Fixtures are pinned mid-month (2099-11-15 / 2099-11-16) so the
+  # calendar month doesn't flip, and the year is 2099 so the shift
+  # stays comfortably far from any CI-run "now".
+  #
+  # Target: mart_trending_repos (as_of_date is the natural shifted
+  # output column; trailing 7d counts are the natural invariant
+  # measures). One WatchEvent + one is_pr_opened + one is_pr_merged
+  # on repo 100 → stars_7d=1, prs_opened_7d=1, prs_merged_7d=1 in both
+  # pairs. Only `as_of_date` differs between A (2099-11-15) and B
+  # (2099-11-16).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m02_time_shift_a
+    model: mart_trending_repos
+    config:
+      tags: ["metamorphic", "M-02"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "m02-star"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-15 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m02-pr-opened"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-14 12:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m02-pr-merged"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 09:00:00+00"
+            actor_id: 1003
+            repo_id: 100
+            is_star: false
+            is_pr_opened: false
+            is_pr_merged: true
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          as_of_date: "2099-11-15"
+          stars_7d: 1
+          prs_opened_7d: 1
+          prs_merged_7d: 1
+
+  - name: test_metamorphic_m02_time_shift_b
+    model: mart_trending_repos
+    config:
+      tags: ["metamorphic", "M-02"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-16"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Same three events as pair A, every event_hour shifted +1 day.
+          - event_id: "m02-star"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-16 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m02-pr-opened"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-15 12:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m02-pr-merged"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-14 09:00:00+00"
+            actor_id: 1003
+            repo_id: 100
+            is_star: false
+            is_pr_opened: false
+            is_pr_merged: true
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      # Same measures as pair A; only `as_of_date` moves +1 day.
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          as_of_date: "2099-11-16"
+          stars_7d: 1
+          prs_opened_7d: 1
+          prs_merged_7d: 1
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-03: a 1-to-1 relabel of `actor_id`s leaves `gini`,
+  # distinct-contributor counts and shares unchanged (contract §5.9).
+  #
+  # Target 1: mart_contributor_concentration. Pair A uses actor_ids
+  # {1001, 1002} with PR-open vectors (3, 1) → gini = 0.25 (same
+  # worked case as test 7 above). Pair B remaps {1001 → 2001, 1002 →
+  # 2002} 1-to-1, same (3, 1) vector on the same repo. Expected gini,
+  # distinct count and total are identical.
+  #
+  #   Hand-computed gini for (3, 1), uncorrected mean-difference:
+  #     diffs {|3-3|, |3-1|, |1-3|, |1-1|} = {0, 2, 2, 0}, sum=4, n²=4
+  #     mean |x_i - x_j| = 1; mean = 2 → gini = 1 / (2*2) = 0.25.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m03_actor_relabel_concentration_a
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-03"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "m03a-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03a-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03a-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03a-4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 10:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 4
+          gini: 0.25
+
+  - name: test_metamorphic_m03_actor_relabel_concentration_b
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-03"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Same (3, 1) opens vector as pair A, with actor_ids 1-to-1
+          # remapped: 1001 → 2001, 1002 → 2002.
+          - event_id: "m03b-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 2001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03b-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 2001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03b-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 10:00:00+00"
+            actor_id: 2001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03b-4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 10:00:00+00"
+            actor_id: 2002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      # Identical to pair A: relabeling actors is Gini-invariant.
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 4
+          gini: 0.25
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-03 (second target): mart_language_share — distinct
+  # PR-touching contributors per (month, language) are relabel-invariant.
+  # Pair A: actors {1001, 1002} both open a PR on a Python repo in
+  # month 2099-11 → distinct=2. Pair B: {2001, 2002}, same shape.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m03_actor_relabel_language_share_a
+    model: mart_language_share
+    config:
+      tags: ["metamorphic", "M-03"]
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "m03ls-a1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03ls-a2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-06 10:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/python-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - month: "2099-11-01"
+          language: "Python"
+          distinct_contributors: 2
+          total_contributors_this_month: 2
+
+  - name: test_metamorphic_m03_actor_relabel_language_share_b
+    model: mart_language_share
+    config:
+      tags: ["metamorphic", "M-03"]
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # 1-to-1 relabel of pair A: 1001 → 2001, 1002 → 2002.
+          - event_id: "m03ls-b1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 2001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m03ls-b2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-06 10:00:00+00"
+            actor_id: 2002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/python-repo"
+            primary_language: "Python"
+    expect:
+      # Identical to pair A: distinct-contributor count is relabel-invariant.
+      format: dict
+      rows:
+        - month: "2099-11-01"
+          language: "Python"
+          distinct_contributors: 2
+          total_contributors_this_month: 2
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-04: on one repo, if every PR opener has the same
+  # number of PR opens, that repo's `gini = 0` (contract §5.9).
+  # No pair needed — the invariant IS the expected output.
+  #
+  # Fixture: 3 actors each opening exactly 2 PRs on repo 400 inside
+  # the 90-day window, so the opens vector is (2, 2, 2).
+  #
+  #   Hand-computed gini for (2, 2, 2):
+  #     all pair diffs |x_i - x_j| = 0 → sum = 0, mean |diff| = 0,
+  #     gini = 0 / (2*2) = 0.0.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m04_uniform_opens_gini_zero
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-04"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Actor 1001 opens 2 PRs.
+          - event_id: "m04-a1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 400
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m04-a2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 1001
+            repo_id: 400
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # Actor 1002 opens 2 PRs.
+          - event_id: "m04-b1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 11:00:00+00"
+            actor_id: 1002
+            repo_id: 400
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m04-b2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 11:00:00+00"
+            actor_id: 1002
+            repo_id: 400
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # Actor 1003 opens 2 PRs.
+          - event_id: "m04-c1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 12:00:00+00"
+            actor_id: 1003
+            repo_id: 400
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m04-c2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 12:00:00+00"
+            actor_id: 1003
+            repo_id: 400
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 400
+            repo_name: "owner/uniform-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 400
+          repo_name: "owner/uniform-repo"
+          distinct_pr_openers_90d: 3
+          total_prs_opened_90d: 6
+          gini: 0.0
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-05: multiplying every actor's PR opens on a repo by
+  # the same factor leaves that repo's `gini` unchanged (contract §5.9).
+  #
+  # Pair A: opens vector (1, 3) on repo 500. Pair B: multiply by 2 →
+  # (2, 6). In both cases gini = 0.25.
+  #
+  #   Hand-computed gini for (1, 3):
+  #     diffs {|1-1|, |1-3|, |3-1|, |3-3|} = {0, 2, 2, 0}, sum=4, n²=4
+  #     mean |diff| = 1; mean = 2 → gini = 1/(2*2) = 0.25.
+  #   Hand-computed gini for (2, 6):
+  #     diffs {0, 4, 4, 0}, sum=8, n²=4; mean |diff| = 2; mean = 4
+  #     → gini = 2/(2*4) = 0.25. (Scale-invariant, as expected.)
+  #
+  # The `distinct_pr_openers_90d` is 2 in both pairs; the raw total
+  # scales with the factor (4 → 8).
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m05_scale_opens_gini_invariant_a
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-05"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Actor 1001 opens 1 PR.
+          - event_id: "m05a-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # Actor 1002 opens 3 PRs.
+          - event_id: "m05a-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05a-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 10:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05a-4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 10:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 500
+            repo_name: "owner/scaled-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 500
+          repo_name: "owner/scaled-repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 4
+          gini: 0.25
+
+  - name: test_metamorphic_m05_scale_opens_gini_invariant_b
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-05"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Pair A multiplied by 2 — every actor's open count doubled.
+          # Actor 1001: 1 → 2 opens.
+          - event_id: "m05b-a1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05b-a2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 11:00:00+00"
+            actor_id: 1001
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # Actor 1002: 3 → 6 opens.
+          - event_id: "m05b-b1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05b-b2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 11:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05b-b3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 10:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05b-b4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 11:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05b-b5"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 10:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m05b-b6"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 11:00:00+00"
+            actor_id: 1002
+            repo_id: 500
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 500
+            repo_name: "owner/scaled-repo"
+            primary_language: "Python"
+    expect:
+      # Totals scale (4 → 8) but gini is identical — the scale-
+      # invariance of the Gini coefficient under a uniform multiplier.
+      format: dict
+      rows:
+        - repo_id: 500
+          repo_name: "owner/scaled-repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 8
+          gini: 0.25
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-07: adding events for ONE new repo only changes
+  # that repo's rows — existing repos' rows are unchanged (contract
+  # §5.9).
+  #
+  # Target 1: mart_trending_repos. Pair A: 1 WatchEvent on repo 600.
+  # Pair B: pair A + 1 WatchEvent on new repo 700. Repo 600's row is
+  # identical in both; pair B has an extra row for repo 700.
+  #
+  # Ambiguity (noted for report, not resolved): mart_trending_repos'
+  # trailing 7d window aggregates per (repo, as_of_date); because the
+  # mart groups by repo_id, adding rows for a new repo doesn't touch
+  # the aggregates computed for other repos. The invariant holds at
+  # the aggregate level; a "trending rank" column (if one existed)
+  # could in principle be affected by the new repo, but §5.3 doesn't
+  # define rank as a stored column, only `stars_7d`, `prs_opened_7d`,
+  # `prs_merged_7d`, `stars_delta_wow`.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m07_add_new_repo_trending_a
+    model: mart_trending_repos
+    config:
+      tags: ["metamorphic", "M-07"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "m07a-star-600"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-14 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 600
+            repo_name: "owner/existing-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 600
+          repo_name: "owner/existing-repo"
+          stars_7d: 1
+          prs_opened_7d: 0
+          prs_merged_7d: 0
+
+  - name: test_metamorphic_m07_add_new_repo_trending_b
+    model: mart_trending_repos
+    config:
+      tags: ["metamorphic", "M-07"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Pair A's event (unchanged) …
+          - event_id: "m07a-star-600"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-14 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # …plus an event for a NEW repo (700). Only repo 700's row
+          # should appear newly in B; repo 600's row stays the same.
+          - event_id: "m07b-star-700"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-14 11:00:00+00"
+            actor_id: 2002
+            repo_id: 700
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 600
+            repo_name: "owner/existing-repo"
+            primary_language: "Python"
+          - repo_id: 700
+            repo_name: "owner/new-repo"
+            primary_language: "Go"
+    expect:
+      # Repo 600's measures are byte-identical to pair A; repo 700
+      # appears as an additional row (the only diff from A).
+      format: dict
+      rows:
+        - repo_id: 600
+          repo_name: "owner/existing-repo"
+          stars_7d: 1
+          prs_opened_7d: 0
+          prs_merged_7d: 0
+        - repo_id: 700
+          repo_name: "owner/new-repo"
+          stars_7d: 1
+          prs_opened_7d: 0
+          prs_merged_7d: 0
+
+  # ──────────────────────────────────────────────────────────────────
+  # Metamorphic M-07 (second target): mart_contributor_concentration.
+  # Pair A: repo 600 with opens vector (3, 1) → gini=0.25. Pair B:
+  # pair A plus repo 700 with its own single opener → repo 700 row
+  # appears; repo 600's row is identical.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_metamorphic_m07_add_new_repo_concentration_a
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-07"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "m07ca-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m07ca-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m07ca-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m07ca-4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 10:00:00+00"
+            actor_id: 1002
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 600
+            repo_name: "owner/existing-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 600
+          repo_name: "owner/existing-repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 4
+          gini: 0.25
+
+  - name: test_metamorphic_m07_add_new_repo_concentration_b
+    model: mart_contributor_concentration
+    config:
+      tags: ["metamorphic", "M-07"]
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-15"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Pair A's four events on repo 600 — unchanged.
+          - event_id: "m07ca-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m07ca-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-11 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m07ca-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-12 10:00:00+00"
+            actor_id: 1001
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "m07ca-4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 10:00:00+00"
+            actor_id: 1002
+            repo_id: 600
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # New repo 700: a single PR-opener opens 1 PR. Expected new
+          # row: distinct=1, total=1, gini=0.
+          - event_id: "m07cb-new"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-13 11:00:00+00"
+            actor_id: 3003
+            repo_id: 700
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 600
+            repo_name: "owner/existing-repo"
+            primary_language: "Python"
+          - repo_id: 700
+            repo_name: "owner/new-repo"
+            primary_language: "Go"
+    expect:
+      # Repo 600's row byte-identical to pair A; repo 700 added.
+      format: dict
+      rows:
+        - repo_id: 600
+          repo_name: "owner/existing-repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 4
+          gini: 0.25
+        - repo_id: 700
+          repo_name: "owner/new-repo"
+          distinct_pr_openers_90d: 1
+          total_prs_opened_90d: 1
+          gini: 0.0
+
 # ──────────────────────────────────────────────────────────────────
 # Spec ambiguity flagged for QUESTIONS.md (not resolved here):
 #
