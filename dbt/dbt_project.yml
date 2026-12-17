@@ -59,6 +59,12 @@ clean-targets:
 
 models:
   oss_pulse:
+    # Project-wide: `full_refresh: false` per cost_model §7. A
+    # scheduled full refresh on fct_events would scan 400 days; on the
+    # snapshot marts it would re-apply 30-day retention (benign but
+    # off-spec per contract §5.3 + §5.5). Individual folders can
+    # override if they ever need to.
+    +full_refresh: false
     # Walking-skeleton model; retained during the M4 build-out, dropped
     # when staging/core/marts are code-complete.
     hello:
@@ -77,7 +83,16 @@ models:
     # scheduled full refresh would scan 400 days.
     core:
       +materialized: incremental
-      +full_refresh: false
+      +labels:
+        component: dbt
+        env: "{{ env_var('OSP_ENV') }}"
+    # Marts: four dashboard-facing tables (contract §5.3–§5.6). Mixed
+    # materializations — snapshot marts are incremental on daily
+    # as_of_date partitions; monthly and distribution marts are full
+    # rebuilds (table). Model-level config in each .sql tightens from
+    # here as needed.
+    marts:
+      +materialized: table
       +labels:
         component: dbt
         env: "{{ env_var('OSP_ENV') }}"

@@ -1,0 +1,12 @@
+# dbt packages. Committed; `dbt deps` reads this and materializes
+# `dbt/dbt_packages/` (gitignored) + `dbt/package-lock.yml` (committed
+# for reproducibility; CODEOWNERS-protected per ADR 0002 §3).
+#
+# dbt-labs/dbt_utils: standard macro pack. Marts use
+# `unique_combination_of_columns` (compound PK uniqueness) and
+# `accepted_range` (numeric bounds). Both are declarative tests
+# that live in schema.yml; writing them as singular SQL tests
+# under `dbt/tests/` would be a test path and churn more files.
+packages:
+  - package: dbt-labs/dbt_utils
+    version: [">=1.3.0", "<2.0.0"]

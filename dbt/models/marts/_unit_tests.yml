@@ -1,0 +1,846 @@
+# Unit tests for the four marts — contract §5.3–§5.6.
+#
+# Red commit (ways §3.1): each mart's `.sql` is a stub that emits a
+# single canary row (e.g. `repo_id=0`, `repo_name='stub/canary'`,
+# `language='(unknown)'`, all counts zero). Every `expect` row below
+# pins at least one column to a value the stub does not emit, so the
+# test fails its assertion against the stub.
+#
+# Time windows note. Three of the four marts filter on a trailing
+# window ending at the mart's as-of date (7d/30d/90d). The marts
+# resolve that as-of date from the `mart_as_of_date` dbt var, falling
+# back to `current_date()` in prod. Fixture event timestamps here are
+# pinned to late 2099 (`2099-11-10 ...`), and each time-windowed test
+# sets `overrides.vars.mart_as_of_date: "2099-11-10"` so the trailing
+# window lands on those fixtures regardless of when CI runs. This is
+# deliberate; the 2099 timestamps are not a typo.
+#
+# dbt unit-tests live in their own file per ways §3.1 — never mixed
+# into schema.yml, and kept separate from core/_unit_tests.yml so marts
+# can be added/removed without churning the core file.
+
+version: 2
+
+unit_tests:
+
+  # ──────────────────────────────────────────────────────────────────
+  # 1. mart_trending_repos — 7-day rolling counts aggregate fct_events
+  # over the 7 days ending `as_of_date` (contract §5.3). Two
+  # WatchEvents + one is_pr_opened PR within the window → stars_7d=2,
+  # prs_opened_7d=1, prs_merged_7d=0.
+  #
+  # Red proof: the stub emits `repo_id=0`, `repo_name='stub/canary'`;
+  # expected row pins `repo_id=100`, `repo_name='octocat/repo'`.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_trending_repos_7d_counts_from_fct_events
+    model: mart_trending_repos
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "evt-star-1"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "evt-star-2"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-09 11:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "evt-pr-opened-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-08 12:00:00+00"
+            actor_id: 1003
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          stars_7d: 2
+          prs_opened_7d: 1
+          prs_merged_7d: 0
+
+  # ──────────────────────────────────────────────────────────────────
+  # 2. mart_trending_repos — week-over-week delta subtracts the
+  # 7-day-lagged count from the current 7-day count (contract §5.3).
+  # Fixture: 3 stars in days 0–6 before as_of_date + 1 star in days
+  # 8–13 → stars_7d=3, stars_delta_wow = 3 - 1 = 2.
+  #
+  # Red proof: the stub emits `stars_delta_wow=0`; expected pins 2.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_trending_repos_wow_delta_subtracts_prior_week
+    model: mart_trending_repos
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Current 7-day window (day-0 .. day-6 before 2099-11-10).
+          - event_id: "cur-1"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "cur-2"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-09 10:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "cur-3"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-08 10:00:00+00"
+            actor_id: 1003
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # Prior 7-day window (day-8 .. day-13 before 2099-11-10).
+          - event_id: "prior-1"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-01 10:00:00+00"
+            actor_id: 1004
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        # stars_delta_wow = 3 (current) - 1 (prior) = 2.
+        - repo_id: 100
+          stars_7d: 3
+          stars_delta_wow: 2
+
+  # ──────────────────────────────────────────────────────────────────
+  # 3. mart_trending_repos — empty fct_events yields empty output.
+  # Regression guard for the degenerate case.
+  #
+  # Red proof: the canary stub emits one row regardless of inputs, so
+  # expecting 0 rows fails on row count against the stub.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_trending_repos_empty_fct_events_empty_output
+    model: mart_trending_repos
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows: []
+      - input: ref('dim_repos')
+        format: dict
+        rows: []
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 4. mart_language_share — distinct PR-touching contributors are
+  # counted per (month, language) (contract §5.4). "PR-touching" =
+  # `is_pr_opened OR is_pr_merged`. Fixture: two actors on a Python
+  # repo (one twice), one actor on a Go repo, same month. Expect
+  # Python distinct=2, Go distinct=1, month-wide denominator=3
+  # (distinct actors across all languages this month).
+  #
+  # Red proof: the stub emits one row with `language='(unknown)'` and
+  # `distinct_contributors=0`; expected rows pin `Python`/`Go` with
+  # non-zero counts.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_language_share_counts_distinct_pr_contributors_per_language
+    model: mart_language_share
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          # Python repo 100: actor 1001 twice + actor 1002 once.
+          - event_id: "py-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "py-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-06 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "py-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-07 10:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          # Go repo 200: actor 1003 once.
+          - event_id: "go-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-08 10:00:00+00"
+            actor_id: 1003
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/python-repo"
+            primary_language: "Python"
+          - repo_id: 200
+            repo_name: "owner/go-repo"
+            primary_language: "Go"
+    expect:
+      format: dict
+      rows:
+        # Month-wide distinct actors: {1001, 1002, 1003} = 3.
+        - month: "2099-11-01"
+          language: "Python"
+          distinct_contributors: 2
+          total_contributors_this_month: 3
+        - month: "2099-11-01"
+          language: "Go"
+          distinct_contributors: 1
+          total_contributors_this_month: 3
+
+  # ──────────────────────────────────────────────────────────────────
+  # 5. mart_language_share — a repo with NULL `primary_language`
+  # groups as the literal string `(unknown)` (contract §5.4).
+  #
+  # Red proof: the stub emits `distinct_contributors=0`; expected
+  # pins 1.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_language_share_null_language_grouped_as_unknown
+    model: mart_language_share
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "unk-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 1001
+            repo_id: 300
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 300
+            repo_name: "owner/unknown-lang"
+            primary_language: null
+    expect:
+      format: dict
+      rows:
+        - month: "2099-11-01"
+          language: "(unknown)"
+          distinct_contributors: 1
+          total_contributors_this_month: 1
+
+  # ──────────────────────────────────────────────────────────────────
+  # 6. mart_language_share — `share_pct = distinct / total * 100`
+  # (contract §5.4). Hand-built: Python has 1 PR-opener, Go has 3
+  # different PR-openers → month-wide total=4, Python share=1/4=25%.
+  #
+  # Red proof: the stub emits `share_pct=0.0`; expected pins 25.0.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_language_share_share_pct_formula
+    model: mart_language_share
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "py-only"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "go-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 11:00:00+00"
+            actor_id: 2001
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "go-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-06 11:00:00+00"
+            actor_id: 2002
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "go-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-07 11:00:00+00"
+            actor_id: 2003
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/python-repo"
+            primary_language: "Python"
+          - repo_id: 200
+            repo_name: "owner/go-repo"
+            primary_language: "Go"
+    expect:
+      format: dict
+      rows:
+        # Python: distinct=1, total=4 → share_pct = 1/4*100 = 25.0.
+        - month: "2099-11-01"
+          language: "Python"
+          distinct_contributors: 1
+          total_contributors_this_month: 4
+          share_pct: 25.0
+        # Go: distinct=3, total=4 → share_pct = 3/4*100 = 75.0.
+        - month: "2099-11-01"
+          language: "Go"
+          distinct_contributors: 3
+          total_contributors_this_month: 4
+          share_pct: 75.0
+
+  # ──────────────────────────────────────────────────────────────────
+  # 7. mart_contributor_concentration — the §5.5 worked case. Opens
+  # vector (3, 1) over two actors → gini = 0.25 using the uncorrected
+  # mean-difference formula. actor A opens 3 PRs, actor B opens 1,
+  # all within the trailing 90 days.
+  #
+  #   Mean |x_i - x_j| / (2 * mean) applied to (3,1):
+  #     pair diffs |3-3|=0, |3-1|=2, |1-3|=2, |1-1|=0 → sum=4, n^2=4
+  #     mean |x_i - x_j| = 4/4 = 1; mean = (3+1)/2 = 2
+  #     gini = 1 / (2 * 2) = 0.25.
+  #
+  # Red proof: the stub emits `distinct_pr_openers_90d=1,
+  # total_prs_opened_90d=1, gini=0.0`; expected pins 2, 4, 0.25.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_contributor_concentration_gini_worked_case
+    model: mart_contributor_concentration
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "A-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "A-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-06 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "A-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-07 10:00:00+00"
+            actor_id: 1001
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "B-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-08 10:00:00+00"
+            actor_id: 1002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "octocat/repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 100
+          repo_name: "octocat/repo"
+          distinct_pr_openers_90d: 2
+          total_prs_opened_90d: 4
+          gini: 0.25
+
+  # ──────────────────────────────────────────────────────────────────
+  # 8. mart_contributor_concentration — a repo with a single PR-opener
+  # has `gini = 0` (contract §5.5 explicit). 5 PRs all by actor C on
+  # repo 200.
+  #
+  # Red proof: the stub emits `repo_id=0`, `repo_name='stub/canary'`,
+  # `total_prs_opened_90d=1`; expected pins 200 / 'owner/single' / 5.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_contributor_concentration_single_opener_gini_zero
+    model: mart_contributor_concentration
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "C-1"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-01 10:00:00+00"
+            actor_id: 3001
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "C-2"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-02 10:00:00+00"
+            actor_id: 3001
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "C-3"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-03 10:00:00+00"
+            actor_id: 3001
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "C-4"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-04 10:00:00+00"
+            actor_id: 3001
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "C-5"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 3001
+            repo_id: 200
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 200
+            repo_name: "owner/single"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - repo_id: 200
+          repo_name: "owner/single"
+          distinct_pr_openers_90d: 1
+          total_prs_opened_90d: 5
+          gini: 0.0
+
+  # ──────────────────────────────────────────────────────────────────
+  # 9. mart_contributor_concentration — a repo with no PR-opened
+  # events in the window does not produce a row (contract §5.5: "a row
+  # shouldn't exist for a repo with no PR openers in the window").
+  # Fixture: repo 300 has only a WatchEvent.
+  #
+  # Red proof: the canary stub emits one row with `repo_id=0`;
+  # expecting 0 rows fails on row count.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_contributor_concentration_excludes_repos_with_no_pr_opens
+    model: mart_contributor_concentration
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "watch-only"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-05 10:00:00+00"
+            actor_id: 4001
+            repo_id: 300
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 300
+            repo_name: "owner/watch-only"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows: []
+
+  # ──────────────────────────────────────────────────────────────────
+  # 10. mart_time_of_day_activity — events are bucketed by
+  # (language, hour_of_day, event_type_bucket) (contract §5.6).
+  # Fixture: one WatchEvent at hour 10 + one is_pr_opened at hour 14,
+  # both on the same Python repo. Expect two rows, one per bucket.
+  #
+  # Red proof: the stub emits one row with `hour_of_day=0`,
+  # `language='(unknown)'`, `event_count_30d=0`; expected rows pin
+  # Python / hours 10,14 / count=1.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_time_of_day_activity_buckets_events_by_hour_and_language
+    model: mart_time_of_day_activity
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "tod-watch"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 5001
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "tod-pr"
+            event_type: "PullRequestEvent"
+            event_hour: "2099-11-10 14:00:00+00"
+            actor_id: 5002
+            repo_id: 100
+            is_star: false
+            is_pr_opened: true
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/python-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        - language: "Python"
+          hour_of_day: 10
+          event_type_bucket: "star"
+          event_count_30d: 1
+        - language: "Python"
+          hour_of_day: 14
+          event_type_bucket: "pr_opened"
+          event_count_30d: 1
+
+  # ──────────────────────────────────────────────────────────────────
+  # 11. mart_time_of_day_activity — NULL `primary_language` groups as
+  # the literal `(unknown)` (contract §5.6).
+  #
+  # Red proof: the stub emits `event_count_30d=0`; expected pins 1.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_time_of_day_activity_null_language_grouped_as_unknown
+    model: mart_time_of_day_activity
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "tod-unk"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 09:00:00+00"
+            actor_id: 6001
+            repo_id: 400
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 400
+            repo_name: "owner/unknown"
+            primary_language: null
+    expect:
+      format: dict
+      rows:
+        - language: "(unknown)"
+          hour_of_day: 9
+          event_type_bucket: "star"
+          event_count_30d: 1
+
+  # ──────────────────────────────────────────────────────────────────
+  # 12. mart_time_of_day_activity — `pct_of_language_30d` is a
+  # per-(language, bucket) percentage (contract §5.6). For Python+star
+  # with hour 10 = 1 event and hour 14 = 3 events (total 4 in the
+  # language+bucket), the shares are 1/4=25% and 3/4=75%.
+  #
+  # Red proof: the stub emits `pct_of_language_30d=0.0`; expected
+  # pins 25.0 and 75.0.
+  # ──────────────────────────────────────────────────────────────────
+  - name: test_mart_time_of_day_activity_pct_sums_to_100_per_language_bucket
+    model: mart_time_of_day_activity
+    overrides:
+      vars:
+        mart_as_of_date: "2099-11-10"
+    given:
+      - input: ref('fct_events')
+        format: dict
+        rows:
+          - event_id: "h10-1"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 10:00:00+00"
+            actor_id: 7001
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "h14-1"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 14:00:00+00"
+            actor_id: 7002
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "h14-2"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 14:00:00+00"
+            actor_id: 7003
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+          - event_id: "h14-3"
+            event_type: "WatchEvent"
+            event_hour: "2099-11-10 14:00:00+00"
+            actor_id: 7004
+            repo_id: 100
+            is_star: true
+            is_pr_opened: false
+            is_pr_merged: false
+            is_pr_closed_unmerged: false
+            is_issue_opened: false
+            is_issue_closed: false
+            is_fork: false
+      - input: ref('dim_repos')
+        format: dict
+        rows:
+          - repo_id: 100
+            repo_name: "owner/python-repo"
+            primary_language: "Python"
+    expect:
+      format: dict
+      rows:
+        # Python+star language-bucket total = 4.
+        - language: "Python"
+          hour_of_day: 10
+          event_type_bucket: "star"
+          event_count_30d: 1
+          pct_of_language_30d: 25.0
+        - language: "Python"
+          hour_of_day: 14
+          event_type_bucket: "star"
+          event_count_30d: 3
+          pct_of_language_30d: 75.0
+
+# ──────────────────────────────────────────────────────────────────
+# Spec ambiguity flagged for QUESTIONS.md (not resolved here):
+#
+# A1. mart_trending_repos `as_of_date` semantics for a unit-test run.
+#   Contract §5.3 describes a daily snapshot keyed by `as_of_date`, but
+#   doesn't pin whether the mart computes `as_of_date` from
+#   `current_date()` at run time or exposes a variable. Fixtures above
+#   avoid asserting `as_of_date` where possible; test 2 is written
+#   assuming the current-7d window ends on `as_of_date = current_date()`
+#   and the prior-7d window ends 7 days earlier. If the implementation
+#   anchors `as_of_date` to the max event_hour (or a dbt `vars`
+#   override), the "days 8–13 before as_of_date" fixture may land in a
+#   different window than intended.
+#
+# A2. mart_language_share `month` type and bucketing boundary. Contract
+#   §5.4 defines the row key as `(month, language)` but doesn't pin
+#   whether `month` is a `date` truncated to month-start or a `string`.
+#   Fixtures pin `date '2099-11-01'`; if the implementation emits a
+#   different type the expectation's YAML string will fail coercion.
+#
+# A3. §5.5 "no PR openers → no row" vs. §5.3 trending's implicit
+#   non-filter. Test 9 (contributor_concentration) relies on the
+#   explicit §5.5 exclusion. mart_trending_repos has no analogous rule
+#   documented; test 3 assumes "no fct_events → no rows" which is the
+#   reasonable reading but not explicit in §5.3.
+# ──────────────────────────────────────────────────────────────────
