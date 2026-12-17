@@ -1,6 +1,6 @@
 # Decision Log
 
-> **28 sessions**, most recent 2026-12-17. A session-indexed history of
+> **29 sessions**, most recent 2026-12-17. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -37,6 +37,7 @@
 | 26 | 2026-12-16 | [M4 dbt Foundation: D2 Close, Sources + Seeds, stg_events](Session26_20261216_m4_dbt_foundation.md) | Analytics & Modeling / Foundation & Governance |
 | 27 | 2026-12-17 | [M4 Analytical Layer Complete + CI Tier Split](Session27_20261216_m4_analytical_layer.md) | Analytics & Modeling / Foundation & Governance |
 | 28 | 2026-12-17 | [M4 Reconciliation + Metamorphic Tests; First Latent Bug Caught](Session28_20261217_m4_reconciliation_and_metamorphic.md) | Analytics & Modeling / Data Ingestion |
+| 29 | 2026-12-17 | [M4 Red-Team + B11 Verifiers; Second Quota Incident](Session29_20261217_m4_red_team_and_b11_verifiers.md) | Analytics & Modeling / Foundation & Governance |
 
 ---
 
@@ -277,6 +278,28 @@ CLAUDE.md, ADRs, session docs.
   enumeration of inter-stage boundaries surfaced failure modes
   worth testing that an "attack the pipeline from scratch" approach
   would have missed. Candidate for pre-writing M4's plan too.
+
+- **S29 (PRs #188, #189)** `lock-hook widening + contract §4.2
+  drift` — Can the red-team subagent reach adversarial tiers
+  beyond pytest, and can a long-standing docs drift finally land?
+  **#188** widens `scripts/lock_paths_hook.py` so `red-team` writes
+  three adversarial surfaces: `tests/adversarial/` (unchanged),
+  `dbt/tests/` (singular dbt tests, for reconciliation-under-
+  corruption attempts), and `dbt/models/*/_unit_tests.yml`
+  (paired unit-test metamorphic / edge-case attempts). Model SQL,
+  normal unit tests, integration tests remain denied. Closes the
+  OPEN_LOOP from S29 PR #184's round 2 scope note. Two-commit TDD
+  loop; 56 tests pass. **#189** fixes the `data_contract.md`
+  §4.2 materialization-bullet drift tracked in OPEN_LOOPS since
+  S27's PR #172 review: bullet said dedupe partitions by
+  `(event_hour, event_id)`, shipped `stg_events.sql` partitions
+  by `(date(created_at), event_id)` matching rule 3 of the same
+  section. Updated to describe per-day partition + the FM-09
+  reason it's practically equivalent. Docs-only. Red-proof
+  tripped on a stale `base.sha` (PR opened before #188 merged;
+  CI saw #188's test diff as this PR's), fixed via rebase
+  + `--force-with-lease` push — worth remembering for future
+  high-velocity sessions.
 
 ## Subsystem: Infrastructure & Cloud
 
@@ -1095,6 +1118,48 @@ decisions.
   `tests/adversarial/`; BQ's ~1 QPS per-table load-job limit bites
   fixture seeding (batch); and don't squash-merge until the final
   push's CI is green (orphaned follow-up commits cost a bonus PR).
+
+- **S29** `M4 red-team + B11 verifiers; second quota incident` —
+  Does the M4 analytical layer survive an adversarial pass, and
+  can the three B11 M4 verifiers land in one session? Six PRs
+  merged, one parked. **#183** M4 red-team round 1, ingest layer:
+  3 pytest attempts against the pytest-runnable ingest seam that
+  feeds staging → fact → marts (FM-07 unknown event type,
+  §4.1 empty payload, §5.1 non-scalar payload.action). All
+  no-break; stop rule met immediately. **#184** M4 red-team
+  round 2, dbt layer: 3 pytest static-SQL assertions against
+  mart source files (§4.6 Unicode in `repo_name`, §5.3 trending
+  window shape, §5.5 vs §5.4 `is_pr_opened` filter). All no-break.
+  Round 2 surfaced a lock-hook scope constraint: the `red-team`
+  subagent was locked to `tests/adversarial/`, forcing a pivot
+  to static-SQL assertions instead of proper dbt unit / singular
+  tests. Both rounds together: 6 attempts, 0 breaks. **#185**
+  B11 M4 verifier 1 `full_refresh: false` scanner. Two regex
+  checks: `dbt_project.yml` has `+full_refresh: false` under
+  `models.oss_pulse:`, and no model SQL contains
+  `full_refresh=True` (any case, quoted or not). Per-PR TDD loop
+  (stub → 15 red tests → green → CI wire). **#186 parked** —
+  B11 M4 verifier 2 `dbt-build-empty`. Initial sizing wrong by
+  ~20×: `dbt build --empty` runs 190 operations (models + data
+  tests + unit tests + seeds), each paying BQ's 10 MiB-per-query
+  floor → ~1.9 GiB per PR, as expensive as the merge-tier full
+  build. Fix: scope to `dbt run --empty` (~11 operations,
+  ~90 MiB) since unit tests run free in `dbt-pr-check` and data
+  tests run in merge-tier. Fix correct but today's daily quota
+  already burned; PR left open, merges in Session 30. **#187**
+  B11 M4 verifier 3 contract ↔ schema.yml column diff. Scope:
+  marts §5.3–§5.6 only (markdown tables parse cleanly); column
+  names only (schema.yml doesn't uniformly declare types yet).
+  §5.1 / §5.2 inline-prose column descriptions deferred — rely
+  on CODEOWNERS review for drift there until a prose parser
+  lands or sections convert to tables. Per-PR TDD loop. **Second
+  daily-quota incident** (session doc §6, learning §2): six
+  merges × ~1.66 GiB per `dbt-build-dev` merge-tier run =
+  10 GiB exactly; plus two failed `dbt-build-empty` attempts
+  pushed over. S27's CI tier split protects against single-PR
+  churn but not against high-merge-velocity sessions. Not a
+  cutover blocker; future mitigation would be state-selector
+  scoping on `dbt-build-dev` (changed-models-plus-descendants).
 
 ## Subsystem: Orchestration & Observability
 
