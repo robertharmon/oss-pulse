@@ -20,7 +20,11 @@
     on_schema_change='fail',
 ) }}
 
-{% set as_of = "current_date()" %}
+{% if var('mart_as_of_date', none) %}
+    {% set as_of = "date('" ~ var('mart_as_of_date') ~ "')" %}
+{% else %}
+    {% set as_of = "current_date()" %}
+{% endif %}
 
 with opens_per_actor as (
     select
