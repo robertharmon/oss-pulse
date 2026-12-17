@@ -131,6 +131,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: python3 -m scripts.check_workflow_policy
 
+  full-refresh-false:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: python3 -m scripts.check_full_refresh_false
+
   doc-commands:
     runs-on: ubuntu-24.04
     steps:
