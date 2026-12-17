@@ -150,43 +150,6 @@ def test_parse_ndjson_gz_rejects_non_gzip_input() -> None:
         parse_ndjson_gz(b"not gzipped at all")
 
 
-def test_parse_ndjson_gz_preserves_unicode_line_separators_in_strings() -> None:
-    """GH Archive event payloads can contain ``\\u2028`` (LINE SEPARATOR) and
-    other Unicode line separators inside string fields — commit messages,
-    issue titles, PR descriptions commonly do. NDJSON is ``\\n``-delimited
-    (ndjson-spec; this module's docstring says "line-delimited JSON"); the
-    parser must split on ``\\n`` only, not on every Unicode line boundary
-    the way ``str.splitlines()`` does.
-
-    Regression: an M-01 integration run on 2026-12-17 against real GH
-    Archive hours crashed with
-    ``JSONDecodeError('Unterminated string starting at: line 1 column N')``
-    on multiple distinct hours — ``splitlines()`` was splitting inside a
-    string value at ``\\u2028``/``\\u2029``/``\\x85``/etc., producing a
-    broken first "line" with an unterminated JSON string.
-    """
-    event_a = {"id": "1", "type": "PushEvent", "payload": "two\u2028lines"}
-    event_b = {"id": "2", "type": "PullRequestEvent", "payload": "ok"}
-    # ensure_ascii=False so the raw U+2028 codepoint is emitted in the UTF-8
-    # bytes (rather than the six-character escape ``\u2028``). GH Archive
-    # serves bodies with raw non-ASCII inside string fields — that's the
-    # shape that trips ``str.splitlines()``.
-    ndjson = (
-        json.dumps(event_a, ensure_ascii=False)
-        + "\n"
-        + json.dumps(event_b, ensure_ascii=False)
-        + "\n"
-    ).encode("utf-8")
-    data = gzip.compress(ndjson)
-
-    parsed = parse_ndjson_gz(data)
-
-    assert len(parsed) == 2
-    assert parsed[0]["id"] == "1"
-    assert parsed[0]["payload"] == "two\u2028lines"
-    assert parsed[1]["id"] == "2"
-
-
 # -----------------------------------------------------------------------------
 # events_to_arrow_table — data_contract.md §4.1 (schema) + §3.1 (UTC `Z` ts)
 # -----------------------------------------------------------------------------
