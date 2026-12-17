@@ -22,3 +22,17 @@ skipped or recorded as a question, not forced into an unrunnable test.
 | 3 | §5.1 flag derivation under non-string `payload.action` | `payload.action` is a JSON array (`["opened"]`) rather than a string — a shape GitHub occasionally uses on new/evolving events. Ingest must round-trip the payload bytes intact (§4.1), leaving dbt's `JSON_VALUE` to return NULL and thus every PR flag FALSE. | no-break | — |
 
 Round stopped after 3 consecutive no-breaks.
+
+## Round 2 (dbt layer)
+
+End-of-M4 adversarial probe targeting the **dbt model layer** specifically
+(round 1 deferred this). The red-team is restricted by
+`scripts/lock_paths_hook.py` to `tests/adversarial/`, so attempts targeting
+`dbt/models/` SQL are written as **pytest static-SQL assertions** on the
+mart source files — a bug in the mart's SQL is a production bug, and a
+regression test that reads the SQL file catches it without needing a
+BigQuery connection.
+
+| # | Target | Scenario | Outcome | Bug (if break) |
+|---|---|---|---|---|
+| R2-1 | §4.6 Unicode round-trip × §5.3 `mart_trending_repos.repo_name` | Static-SQL assertion: `mart_trending_repos.sql` must project `repos.repo_name` from dim_repos without any SPLIT / TRIM / REGEXP_REPLACE / SUBSTR applied to it — otherwise multi-codepoint Unicode in repo names (U+2028, U+2029, RTL marks) could be mangled on the way to the dashboard. | no-break | — |
