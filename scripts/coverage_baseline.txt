@@ -30,8 +30,8 @@ R-06
 R-07
 
 # Metamorphic relations, roadmap M4
-M-02
-M-03
-M-04
-M-05
-M-07
+# M-01 (ingest idempotency) ships as a pytest integration test later.
+# M-02..M-05, M-07 covered by dbt unit tests tagged ["metamorphic", "M-0X"]
+# in dbt/models/marts/_unit_tests.yml and dbt/models/staging/_unit_tests.yml.
+# M-06 covered at the stg_events layer (downstream propagation follows by
+# construction; see PR body for scope note).
