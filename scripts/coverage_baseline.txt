@@ -8,7 +8,8 @@ FM-02
 FM-18
 
 # dbt and operations, roadmap M4 (FM-15, FM-16, FM-19) and M6 (FM-20)
-FM-07
+# FM-07 covered by tests/adversarial/test_m4_fm07_unknown_event_type_passes_ingest.py
+# (M4 red-team round 1, 2026-12-17).
 # FM-11 covered by stg_events unit tests (test_out_of_range_*,
 # test_rule_precedence_suppressed_before_out_of_range).
 FM-15
