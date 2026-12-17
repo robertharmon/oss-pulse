@@ -1,6 +1,6 @@
 # Decision Log
 
-> **27 sessions**, most recent 2026-12-17. A session-indexed history of
+> **28 sessions**, most recent 2026-12-17. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -36,6 +36,7 @@
 | 25 | 2026-12-16 | [M4 Language-Lookup Hardening + OPEN_LOOPS Cleanup](Session25_20261216_m4_hardening_and_cleanup.md) | Analytics & Modeling / Data Ingestion |
 | 26 | 2026-12-16 | [M4 dbt Foundation: D2 Close, Sources + Seeds, stg_events](Session26_20261216_m4_dbt_foundation.md) | Analytics & Modeling / Foundation & Governance |
 | 27 | 2026-12-17 | [M4 Analytical Layer Complete + CI Tier Split](Session27_20261216_m4_analytical_layer.md) | Analytics & Modeling / Foundation & Governance |
+| 28 | 2026-12-17 | [M4 Reconciliation + Metamorphic Tests; First Latent Bug Caught](Session28_20261217_m4_reconciliation_and_metamorphic.md) | Analytics & Modeling / Data Ingestion |
 
 ---
 
@@ -797,6 +798,30 @@ Fetchers, raw landing, Parquet schema, retries, backfill.
   context manager and has no `close`. Rewrote each to describe the
   actual GC-cleanup story.
 
+- **S28 (PR #180)** `fix NDJSON splitlines → Unicode line separators` —
+  M-01 integration test (§Analytics & Modeling S28) crashed `main()`
+  with `JSONDecodeError 'Unterminated string'` reproducibly across
+  two distinct GH Archive hours. Root cause: `parse_ndjson_gz` used
+  `str.splitlines()`, which splits on more than `\n` — it also splits
+  on LINE SEPARATOR `U+2028`, PARAGRAPH SEPARATOR `U+2029`, NEL
+  `U+0085`, `\v`, `\f`, `\x1c..\x1e`. These are legal inside JSON
+  strings; GH Archive event payloads routinely contain them in commit
+  messages, issue titles, PR descriptions. When one appeared inside
+  a string field, splitlines split in the middle of the string and
+  the following `json.loads` raised. Dormant through S10–S27 because
+  every prior test used hand-written NDJSON fixtures without these
+  codepoints; the first run against a real GH Archive hour (M-01,
+  S28) surfaced it. Fix: one-line `text.splitlines()` →
+  `text.split("\n")` (NDJSON is `\n`-delimited per the module
+  docstring and ndjson-spec). Regression test moved from
+  `tests/ingest/` to `tests/adversarial/` after red-proof rejected
+  the `JSONDecodeError`-shaped failure — the verifier only accepts
+  assertion-shaped failures as "red," and `tests/adversarial/` is
+  exempt. **First latent production bug caught end-to-end by the
+  test suite** — not a spec ambiguity, not a reviewer finding, not
+  a fixture mismatch: an actual defect that would have crashed every
+  daily build after cutover.
+
 ## Subsystem: Analytics & Modeling
 
 dbt staging / intermediate / marts, data quality tests, lineage, grain
@@ -1033,6 +1058,43 @@ decisions.
   learnings documented in session doc §9: per-query minimums drive
   CI cost, source-schema introspection needs physical tables,
   date-filtered models need var-overridable snapshot anchors.
+
+- **S28** `M4 reconciliation + metamorphic tests; first latent bug` —
+  Can the whole §5.8 reconciliation + §5.9 metamorphic suite land
+  in one session, and what breaks when we run it against real data?
+  Five PRs. **#177** R-01..R-07 as seven singular dbt tests under
+  `dbt/tests/` (new path), tagged `reconciliation`. Each returns
+  violation rows; empty = pass. Three contract ambiguities resolved
+  by explicit interpretation (R-02 hour-vs-day partition, R-06
+  trailing-window anchor drift, R-07 "given up" wording + universe
+  gap) and documented inline — none blocked merge. **#178** M-02..M-07
+  as 15 paired dbt unit tests across staging + marts
+  `_unit_tests.yml`: fixture A → output E, fixture f(A) → output f(E).
+  Hand-computed gini arithmetic in every yml comment. One scope-down:
+  M-06 downstream propagation stays at `stg_events` layer because
+  dbt unit tests feed models directly from `given:` inputs, bypassing
+  the deduper chain. Failure-mode-coverage CI red on first push
+  (baseline listed M-02..M-05, M-07 but tests now covered them);
+  fixed with a second commit shrinking the baseline, satisfying
+  commit-paths by staying non-test-only. **#179** M-01 as pytest
+  integration test (`tests/integration/`, author-invoked, raw-layer
+  scope). **M-01 then surfaced a latent production bug** (see Data
+  Ingestion subsystem below for the splitlines fix). **#181**
+  re-applied two M-01 test improvements lost when #179 squash-merged
+  before its branch was ready: batched 24-row audit seed into one
+  `load_table_from_json` call (prior serial loop tripped BQ's ~1 QPS
+  per-table write rate limit, `429 "too many table update operations"`)
+  and added `OSP_M01_HOUR_OFFSET` env var (default 3, range 3..70)
+  so the test can target a different source hour without wall-clock
+  waiting. **M-01 then passed end-to-end** against real dev BQ:
+  `1 passed in 42.76s` in Cloud Shell. Closes the whole
+  "Reconciliation and metamorphic tests" M4 bullet. Four key
+  learnings in session doc §9: paired-fixture unit tests encode
+  metamorphic invariants cleanly; red-proof only accepts
+  assertion-shaped failures so real-data regressions belong in
+  `tests/adversarial/`; BQ's ~1 QPS per-table load-job limit bites
+  fixture seeding (batch); and don't squash-merge until the final
+  push's CI is green (orphaned follow-up commits cost a bonus PR).
 
 ## Subsystem: Orchestration & Observability
 
