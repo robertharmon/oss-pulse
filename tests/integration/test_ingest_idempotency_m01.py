@@ -45,7 +45,7 @@ import pytest
 from google.cloud import bigquery, storage
 
 from osp_ingest.__main__ import main
-from osp_ingest.bq_adapter import BigQueryAdapter
+from osp_ingest.bq_adapter import _audit_row_to_json, _audit_schema_fields
 from osp_ingest.raw_ingest_audit import AuditRow
 
 pytestmark = [
@@ -105,12 +105,21 @@ def test_ingest_same_hour_twice_preserves_raw_rows_and_content_checksum() -> Non
     project = os.environ["OSP_DEV_PROJECT"]
     bucket_name = "osp-raw-events-dev"
 
-    # Pin ``now`` so ``prev_hour`` is wall-clock minus ~3 hours: GH
-    # Archive publishes at :05-:06 past the hour so the file is live;
-    # ~3h ago is safely inside the 3-day raw-partition retention so
-    # FM-13 doesn't trip. Same hour-choice justification as
-    # test_main_entrypoint_integration.py.
-    now_arg = datetime.now(UTC) - timedelta(hours=2)
+    # Pin ``now`` so ``prev_hour`` lands ``hours_back`` hours ago.
+    # Default 3: GH Archive publishes at :05-:06 past the hour so the
+    # file is live at ~3h; ~3h ago is safely inside the 3-day
+    # raw-partition retention so FM-13 doesn't trip. Same hour-choice
+    # justification as ``test_main_entrypoint_integration.py``.
+    #
+    # Overridable via ``OSP_M01_HOUR_OFFSET`` so the author can retry
+    # against a different source hour when a specific GH Archive hour
+    # hits a transient JSON parse hiccup without waiting on the wall
+    # clock. Range: 3..70 — 3 keeps the publish-window margin, 70 keeps
+    # the FM-13 3-day retention margin (72h minus a safety buffer).
+    hours_back = int(os.environ.get("OSP_M01_HOUR_OFFSET", "3"))
+    if not 3 <= hours_back <= 70:
+        raise ValueError(f"OSP_M01_HOUR_OFFSET={hours_back} must be between 3 and 70")
+    now_arg = datetime.now(UTC) - timedelta(hours=hours_back - 1)
     prev_hour = _truncate_to_hour(now_arg) - timedelta(hours=1)
     window_start = prev_hour - timedelta(hours=24)
 
@@ -179,15 +188,35 @@ def test_ingest_same_hour_twice_preserves_raw_rows_and_content_checksum() -> Non
             ).result()
 
             # 2. Pre-seed audit with 24 success rows so hours_to_retry
-            #    returns [] and only prev_hour attempts fresh.
-            adapter = BigQueryAdapter(bq_client)
-            for i in range(24):
-                event_hour = window_start + timedelta(hours=i)
-                adapter.append_audit_row(
-                    table_fqn=audit_table_fqn,
-                    row=_seed_success_row(event_hour=event_hour, index=i),
-                    labels={"component": "integration-test"},
+            #    returns [] and only prev_hour attempts fresh. Batched
+            #    into ONE load job: BigQuery enforces a per-table
+            #    sustained-write rate limit (~1 QPS for load jobs), and
+            #    24 back-to-back single-row loads via
+            #    ``adapter.append_audit_row`` trips the 429 "too many
+            #    table update operations" limit. The adapter's single-row
+            #    path is the right shape for prod (one attempt → one
+            #    row); the test's fixture seed is not and doesn't need
+            #    to use that code path. Reuse the adapter's json-shaping
+            #    + schema helpers so a contract column change can't
+            #    drift between prod writes and the test's seed.
+            seed_rows = [
+                _audit_row_to_json(
+                    _seed_success_row(
+                        event_hour=window_start + timedelta(hours=i),
+                        index=i,
+                    )
                 )
+                for i in range(24)
+            ]
+            seed_job = bq_client.load_table_from_json(
+                seed_rows,
+                audit_table_fqn,
+                job_config=bigquery.LoadJobConfig(
+                    schema=_audit_schema_fields(),
+                    write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+                ),
+            )
+            seed_job.result()
 
             # 3. Run 1 — ingest prev_hour.
             exit_code_1 = main(env_mapping=env_mapping, now=now_arg)
