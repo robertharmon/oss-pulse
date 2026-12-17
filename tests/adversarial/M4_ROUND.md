@@ -36,3 +36,4 @@ BigQuery connection.
 | # | Target | Scenario | Outcome | Bug (if break) |
 |---|---|---|---|---|
 | R2-1 | §4.6 Unicode round-trip × §5.3 `mart_trending_repos.repo_name` | Static-SQL assertion: `mart_trending_repos.sql` must project `repos.repo_name` from dim_repos without any SPLIT / TRIM / REGEXP_REPLACE / SUBSTR applied to it — otherwise multi-codepoint Unicode in repo names (U+2028, U+2029, RTL marks) could be mangled on the way to the dashboard. | no-break | — |
+| R2-2 | §5.3 `mart_trending_repos` prior-week visibility | Static-SQL assertion: the mart's `daily_counts` CTE must scan the full 14-day window (`interval 13 day`), and the final projection must not HAVING/WHERE-gate rows on `stars_7d > 0`. A repo that went dark this week but was active last week is exactly the WoW signal the mart exists to surface — an off-by-seven on the window or a naive row filter would silently drop it. | no-break | — |
