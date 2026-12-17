@@ -9,9 +9,14 @@ Writes: a `permissionDecision: deny` JSON on stdout when a call breaks the
 Rules (file tools only; Bash isn't parsed, and CI's commit-paths and
 red-proof checks are the backstop):
 - Test paths can be written only by the test-writer, and by the red-team
-  under tests/adversarial/. The builder and every other agent can't.
+  under its three adversarial surfaces (below). The builder and every
+  other agent can't.
 - The test-writer writes nothing but test paths.
-- The red-team writes nothing outside tests/adversarial/.
+- The red-team writes only adversarial attempts: tests/adversarial/
+  (pytest), dbt/tests/ (singular dbt tests for reconciliation-under-
+  corruption attempts), and dbt/models/**/_unit_tests.yml (paired
+  unit-test metamorphic / edge-case attempts). Never a model SQL, a
+  normal unit test outside those paths, or an integration test.
 - The reviewer writes nothing.
 - The spec-reconstructor writes only under build/spec_reconstruction/, and
   can't read docs/ or documentation/, so it never sees the contract.
@@ -20,6 +25,7 @@ red-proof checks are the backstop):
 import json
 import os
 import posixpath
+import re
 import sys
 from typing import Any
 
@@ -28,6 +34,10 @@ from scripts.check_commit_paths import is_test_path
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 READ_TOOLS = frozenset({"Read", "Grep", "Glob", "NotebookRead"})
 _HIDDEN_FROM_SPEC_RECONSTRUCTOR = ("docs/", "documentation/")
+_RED_TEAM_PREFIXES = ("tests/adversarial/", "dbt/tests/")
+# `dbt/models/<folder>/_unit_tests.yml` — one unit-test file per model
+# folder. Matches at any depth under dbt/models/ for forward-compat.
+_RED_TEAM_UNIT_TESTS = re.compile(r"^dbt/models/[^/]+/_unit_tests\.yml$")
 
 
 def _relative(path: str, project_dir: str) -> str | None:
@@ -61,9 +71,14 @@ def _check_write(rel: str, who: str) -> str | None:
             return None
         return f"The test-writer writes only test paths; {rel} isn't one."
     if who == "red-team":
-        if rel.startswith("tests/adversarial/"):
+        if rel.startswith(_RED_TEAM_PREFIXES):
             return None
-        return f"The red-team writes only tests/adversarial/; not {rel}."
+        if _RED_TEAM_UNIT_TESTS.match(rel):
+            return None
+        return (
+            "The red-team writes only tests/adversarial/, dbt/tests/, or "
+            f"dbt/models/*/_unit_tests.yml; not {rel}."
+        )
     if is_test_path(rel):
         return (
             f"{rel} is a test path. Only the test-writer subagent writes tests "
