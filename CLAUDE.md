@@ -184,6 +184,27 @@ decisions, or analytical results worth preserving, create the session
 doc **before** closing out. Then update `DECISION_LOG.md` per
 `~/.claude/templates/project-history/DECISION_LOG_HOW_TO_GENERATE.md`.
 
+**Also update the cross-session trackers at the same time**, not later.
+The session doc is the authoritative narrative, but these trackers are
+the state readers (human or Claude) check on session startup, and they
+drift silently if nobody closes the loop:
+
+- **`docs/roadmap.md`** — flip any status markers the session changed
+  (`[ ]` → `[~]` → `[x]` on M-level bullets), add a change-log entry
+  if structural (new deferred item, scope decision, etc.).
+- **`FOUNDATION_BACKLOG.md`** — same flips for A/B/C/D items, if any
+  were advanced or completed.
+- **`OPEN_LOOPS.md`** — DELETE items the session closed (per the file's
+  own rule: "Delete items when done... working queue, not a historical
+  record"). ADD items the session surfaced (small ad-hoc work; bigger
+  items become roadmap bullets or ADRs instead).
+- **`QUESTIONS.md`** — move items from Open to Answered if the session
+  resolved them.
+
+Learned via the 2026-12-18 doc audit: the roadmap had 15 stale status
+markers accumulated across six sessions because nobody flipped them in
+the sessions that did the work. Close the loop in-session.
+
 Current subsystems in use for the Decision Log:
 
 - **Foundation & Governance** — repo setup, docs, workflow, decisions,
