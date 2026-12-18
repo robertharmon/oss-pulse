@@ -50,7 +50,6 @@ import sys
 from datetime import date
 
 from google.cloud import bigquery
-
 from osp_dashboard.data import _SNAPSHOT_MARTS, KNOWN_MARTS
 
 _CURRENT_DATE = re.compile(r"\bCURRENT_DATE\b", re.IGNORECASE)
