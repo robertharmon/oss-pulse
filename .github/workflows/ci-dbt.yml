@@ -91,12 +91,18 @@ jobs:
       - name: dbt parse (compile, no BQ scans)
         run: uv run dbt parse --project-dir dbt --profiles-dir dbt --target dev
       - name: dbt unit tests (state-scoped)
+        # Absolute path for --state: dbt-core resolves --state relative to
+        # --project-dir, not CWD, so a bare `--state dbt-state` with
+        # `--project-dir dbt` looks at `dbt/dbt-state/` and silently misses
+        # the cache (manifests as "no comparison manifest"). Latent since
+        # S32 PR #200; surfaced here as the first PR where the base-branch
+        # cache actually hit.
         run: |
-          if [ -f dbt-state/manifest.json ]; then
+          if [ -f "$GITHUB_WORKSPACE/dbt-state/manifest.json" ]; then
             echo "::notice::State-scoped unit tests against cached baseline manifest."
             uv run dbt test --project-dir dbt --profiles-dir dbt --target dev \
               --select "state:modified+,resource_type:unit_test" \
-              --state dbt-state
+              --state "$GITHUB_WORKSPACE/dbt-state"
           else
             echo "::notice::No baseline manifest; falling back to full unit-test scope."
             uv run dbt test --project-dir dbt --profiles-dir dbt --target dev \
@@ -205,11 +211,12 @@ jobs:
       - name: dbt deps
         run: uv run dbt deps --project-dir dbt
       - name: dbt build (state-scoped)
+        # Absolute path for --state (see dbt-pr-check comment above).
         run: |
-          if [ -f dbt-state/manifest.json ]; then
+          if [ -f "$GITHUB_WORKSPACE/dbt-state/manifest.json" ]; then
             echo "::notice::State-scoped build against cached baseline manifest."
             uv run dbt build --project-dir dbt --profiles-dir dbt --target dev \
-              --select "state:modified+" --state dbt-state
+              --select "state:modified+" --state "$GITHUB_WORKSPACE/dbt-state"
           else
             echo "::notice::No baseline manifest; falling back to full build."
             uv run dbt build --project-dir dbt --profiles-dir dbt --target dev
@@ -217,9 +224,9 @@ jobs:
       - name: Stage current manifest as next baseline
         if: success()
         run: |
-          rm -rf dbt-state
-          mkdir -p dbt-state
-          cp dbt/target/manifest.json dbt-state/manifest.json
+          rm -rf "$GITHUB_WORKSPACE/dbt-state"
+          mkdir -p "$GITHUB_WORKSPACE/dbt-state"
+          cp dbt/target/manifest.json "$GITHUB_WORKSPACE/dbt-state/manifest.json"
       - name: Save current manifest for next run
         if: success()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
