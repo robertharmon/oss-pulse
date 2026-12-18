@@ -46,6 +46,25 @@ def _latest_snapshot_date() -> datetime:
     return datetime.now(UTC) - timedelta(days=1)
 
 
+def _load_snapshot_with_fallback(mart_name: str) -> pd.DataFrame:
+    """Load a snapshot mart for yesterday-UTC; fall back once to the day
+    before (contract FM-20) if the yesterday partition is empty.
+
+    The daily dbt build runs at 01:30 UTC; a dashboard hit before that
+    (or during a failed build) would otherwise show "No data available"
+    for the whole day until the next build. FM-20 promises a single
+    retry to the day-before partition — not a cascade, which would mask
+    extended outages.
+    """
+    source = get_data_source()
+    yesterday = _latest_snapshot_date().date()
+    df = source.load_mart(mart_name, as_of_date=yesterday)
+    if df.empty:
+        day_before = yesterday - timedelta(days=1)
+        df = source.load_mart(mart_name, as_of_date=day_before)
+    return df
+
+
 @st.cache_data(ttl=3600)
 def _load_trending_mart() -> pd.DataFrame:
     """Load mart_trending_repos for the latest `as_of_date`.
@@ -54,12 +73,9 @@ def _load_trending_mart() -> pd.DataFrame:
     mart once per refresh, cached for an hour." The data source is
     chosen at process start via `get_data_source()` — mock (fixture
     CSV) by default, live (BigQuery) when `OSP_DASHBOARD_MODE=live`.
+    Falls back once to the day-before partition per FM-20.
     """
-    source = get_data_source()
-    return source.load_mart(
-        "mart_trending_repos",
-        as_of_date=_latest_snapshot_date().date(),
-    )
+    return _load_snapshot_with_fallback("mart_trending_repos")
 
 
 @st.cache_data(ttl=3600)
@@ -75,13 +91,9 @@ def _load_concentration_mart() -> pd.DataFrame:
 
     Snapshot mart; same `as_of_date` as the trending chart so the
     fixture-date caveat in `_latest_snapshot_date`'s docstring applies
-    identically.
+    identically. Falls back once to the day-before partition per FM-20.
     """
-    source = get_data_source()
-    return source.load_mart(
-        "mart_contributor_concentration",
-        as_of_date=_latest_snapshot_date().date(),
-    )
+    return _load_snapshot_with_fallback("mart_contributor_concentration")
 
 
 @st.cache_data(ttl=3600)
