@@ -357,10 +357,14 @@ and its key are created.
 
 ### M7 — Deploy, operations, cutover
 
-- [ ] **Deploy workflow.** Deploys both Cloud Run jobs from `main`
-  through `prod-deploy`, with `--source` (DECISIONS §10). First runs
-  at the cutover. **Not yet written** — only `ci.yml` exists under
-  `.github/workflows/`; a `deploy.yml` lands near end of M7.
+- [~] **Deploy workflow.** Deploys the three Cloud Run jobs (ingest,
+  dbt, language) from `main` through `prod-deploy`, with `--source`
+  (DECISIONS §10). `.github/workflows/deploy.yml` landed S35 — single
+  job, three sequential `gcloud run jobs deploy` steps, one
+  environment-gate approval covers the full deploy. First fires at
+  the cutover (prod project doesn't exist yet). Needs `GCP_PROD_WIF_PROVIDER`,
+  `GCP_PROD_DEPLOY_SA`, `GCP_PROD_PROJECT`, `GCP_PROD_REGION` vars
+  set at cutover.
 - [~] **Alerting.** The prod log-based alert policy to the hand-made
   Discord channel via its webhook
   ([ADR 0007](adr/0007-discord-alerts.md); C7, C8), with the

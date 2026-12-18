@@ -1,0 +1,81 @@
+# Prod deploy workflow (roadmap M7, DECISIONS §10). Deploys the three
+# Cloud Run jobs (ingest, dbt, language) from `main` via `gcloud run
+# jobs deploy --source` — Cloud Build builds the image, pushes to
+# Artifact Registry, deploys the job.
+#
+# Gated by the `prod-deploy` GitHub Environment (author is a required
+# reviewer; deployment limited to `main` — access matrix §2). WIF
+# federates GitHub Actions tokens to `osp-deploy-prod`, which holds
+# `run.sourceDeveloper` + `serviceusage.serviceUsageConsumer` on the
+# project, plus `serviceAccountUser` on each runtime SA so `--source`
+# deploys can attach the right identity (iam.tf).
+#
+# **First runs at the cutover.** Until cutover, the prod project
+# doesn't exist and this workflow stays dormant (push-to-main paths
+# can't match because the three source directories haven't been
+# touched post-cutover). Cutover runbook (docs/cutover_runbook.md)
+# invokes it, or runs the same gcloud commands by hand if needed.
+#
+# Rules (docs/security.md §6, docs/access_matrix.md §6):
+# - every action pinned to a full commit SHA, with its tag in a comment;
+# - never `pull_request_target`; this workflow gets no PR tokens;
+# - least-privilege token: read-only contents + id-token write for WIF.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ingest/**'
+      - 'dbt/**'
+      - 'language_lookup/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write  # for WIF OIDC token exchange
+
+# No cancel-in-progress: an in-flight deploy that's mid-way through
+# the three jobs must complete; a new push to main queues behind it.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # One job that deploys all three Cloud Run jobs sequentially. Single
+    # environment-gate approval covers the full deploy; a matrix would
+    # create three separate approval prompts with no benefit.
+    runs-on: ubuntu-24.04
+    environment: prod-deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_PROD_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PROD_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f  # v2.2.1
+
+      - name: Deploy osp-ingest-prod
+        run: >-
+          gcloud run jobs deploy osp-ingest-prod
+          --source=ingest
+          --project=${{ vars.GCP_PROD_PROJECT }}
+          --region=${{ vars.GCP_PROD_REGION }}
+
+      - name: Deploy osp-dbt-prod
+        run: >-
+          gcloud run jobs deploy osp-dbt-prod
+          --source=dbt
+          --project=${{ vars.GCP_PROD_PROJECT }}
+          --region=${{ vars.GCP_PROD_REGION }}
+
+      - name: Deploy osp-language-prod
+        run: >-
+          gcloud run jobs deploy osp-language-prod
+          --source=language_lookup
+          --project=${{ vars.GCP_PROD_PROJECT }}
+          --region=${{ vars.GCP_PROD_REGION }}
