@@ -105,27 +105,29 @@ run "wif_attribute_condition_pins_repo_and_bans_pull_request_target" {
 # Deep-equality against the full map, so an extra key being added
 # (e.g. a loosely-scoped `attribute.actor` that principal sets could
 # accidentally filter on) also trips this invariant. Values anchor
-# each attribute to the correct `assertion.*` claim name.
+# each attribute to the correct `assertion.*` claim name. The provider
+# schema types attribute_mapping as map(string); without `tomap()` the
+# RHS object literal is a different HCL type and `==` is unequal.
 # Source: access matrix § 2.
 
 run "wif_attribute_mapping_has_exact_three_keys" {
   command = plan
 
   assert {
-    condition = google_iam_workload_identity_pool_provider.dev_github.attribute_mapping == {
+    condition = google_iam_workload_identity_pool_provider.dev_github.attribute_mapping == tomap({
       "google.subject"          = "assertion.sub"
       "attribute.repository_id" = "assertion.repository_id"
       "attribute.gh_env"        = "assertion.environment"
-    }
+    })
     error_message = "dev_github.attribute_mapping must deep-equal the 3-key map {google.subject, attribute.repository_id, attribute.gh_env} — access matrix § 2."
   }
 
   assert {
-    condition = google_iam_workload_identity_pool_provider.prod_github.attribute_mapping == {
+    condition = google_iam_workload_identity_pool_provider.prod_github.attribute_mapping == tomap({
       "google.subject"          = "assertion.sub"
       "attribute.repository_id" = "assertion.repository_id"
       "attribute.gh_env"        = "assertion.environment"
-    }
+    })
     error_message = "prod_github.attribute_mapping must deep-equal the 3-key map {google.subject, attribute.repository_id, attribute.gh_env} — access matrix § 2."
   }
 }
