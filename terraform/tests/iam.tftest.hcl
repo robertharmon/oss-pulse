@@ -194,7 +194,7 @@ run "killswitch_dev_roles_and_billing" {
       google_project_iam_member.killswitch_dev_billing_manager.role,
       google_project_iam_member.killswitch_dev_browser.role,
       google_project_iam_member.killswitch_dev_serviceusage.role,
-    ]) == toset([
+      ]) == toset([
       "roles/billing.projectManager",
       "roles/browser",
       "roles/serviceusage.serviceUsageConsumer",
@@ -581,7 +581,7 @@ run "killswitch_prod_roles_and_billing" {
       google_project_iam_member.killswitch_prod_billing_manager.role,
       google_project_iam_member.killswitch_prod_browser.role,
       google_project_iam_member.killswitch_prod_serviceusage.role,
-    ]) == toset([
+      ]) == toset([
       "roles/billing.projectManager",
       "roles/browser",
       "roles/serviceusage.serviceUsageConsumer",
