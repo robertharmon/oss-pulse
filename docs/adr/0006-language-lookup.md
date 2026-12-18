@@ -1,6 +1,8 @@
 # ADR 0006 — Primary-language lookup: separate job, cache table, polite API use
 
-> **Status:** Proposed
+> **Status:** Accepted — sub-items (a) and (b) fully implemented
+> 2026-12-07 through 2026-12-16 (S13/S23/S24/S25). Sub-item (c)
+> Terraform rides with M5 at cutover.
 > **Date:** 2026-12-07
 > **Authors:** Robert Harmon
 
