@@ -288,12 +288,15 @@ phase, the cloud account mirrors what the operating docs promise.
     `osp_discord_webhook`, `osp_dashboard_key`) as empty.
   - **Real values:** populated at cutover.
 
-- [ ] **C8. Alerting webhook end-to-end** — a dummy workflow failure posts
+- [~] **C8. Alerting webhook end-to-end** — a dummy workflow failure posts
   to Discord. Done when: a planted failure in CI results in a Discord message
   within 1 minute.
-  - **Not done.** `alerting_router/` package + `terraform/alerting.tf`
-    declare the router; webhook secret value lands at cutover; CI →
-    Discord smoke test via `ci-alerts` runs then.
+  - **Status.** `alerting_router/` package + `terraform/alerting.tf`
+    declare the router (prod-side, fires at cutover). CI → Discord smoke
+    test workflow landed S35 (`.github/workflows/ci-alerts.yml`); closes
+    the agent-side half. Author populates `DISCORD_WEBHOOK_URL` in the
+    `ci-alerts` environment, runs the smoke test once — then this flips
+    to `[x]`.
 
 - [x] **C9. Billing kill switch** *(author deploys; agent writes the
   function)* — budget → Pub/Sub → Cloud Run function that unlinks billing,

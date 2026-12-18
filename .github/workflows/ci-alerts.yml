@@ -1,0 +1,78 @@
+# Discord webhook smoke test. Proves the webhook URL in the `ci-alerts`
+# GitHub Environment is populated and accepted by Discord, without
+# touching the full GCP alerting chain (Cloud Logging → log-based
+# metric → alert policy → Pub/Sub → router Cloud Run function → webhook).
+# Closes the alerting-pipeline webhook end-to-end verification without
+# needing the router function or the prod project.
+#
+# `workflow_dispatch`-only — the author runs it after populating
+# `DISCORD_WEBHOOK_URL` in the `ci-alerts` environment (docs/author_setup.md
+# §1.4 step 5). A weekly liveness cron could be added later if routine
+# webhook expiration becomes a concern; not worth the always-on Discord
+# noise today.
+#
+# Payload format matches the router's output (`{"content": "<string>"}`
+# — `alerting_router/src/osp_alerting/routing.py`), so a smoke-test
+# success is also a Discord-side format check for what prod alerts
+# will look like.
+#
+# Rules (docs/security.md §6, docs/access_matrix.md §6):
+# - never `pull_request_target`; this workflow gets no PR tokens;
+# - least-privilege token: read-only contents, nothing else needed
+#   (no cloud auth, no checkout content writes);
+# - action pinned to a full commit SHA with its tag in a comment.
+name: ci-alerts
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: "Message to post (defaults to a self-identifying smoke-test line)."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-24.04
+    environment: ci-alerts
+    steps:
+      - name: Post smoke-test payload to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          MESSAGE: ${{ inputs.message }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::error::DISCORD_WEBHOOK_URL is empty — populate the ci-alerts environment secret first."
+            exit 1
+          fi
+
+          # Default message identifies the sender; curl -F form-string
+          # prevents an @-prefixed message from being interpreted as a
+          # file reference.
+          if [ -z "$MESSAGE" ]; then
+            MESSAGE="oss-pulse ci-alerts smoke test — $RUN_URL"
+          fi
+
+          payload=$(printf '{"content": %s}' "$(printf '%s' "$MESSAGE" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')")
+
+          # --fail returns non-zero on HTTP 4xx/5xx so the step fails
+          # loudly if Discord rejects the payload (webhook rotated,
+          # channel deleted, rate-limited). Discord returns 204 No
+          # Content on success.
+          status=$(curl --silent --show-error --write-out '%{http_code}' --output /dev/null \
+            --request POST \
+            --header 'Content-Type: application/json' \
+            --data "$payload" \
+            "$DISCORD_WEBHOOK_URL")
+
+          echo "Discord HTTP status: $status"
+          if [ "$status" != "204" ]; then
+            echo "::error::Expected 204 from Discord; got $status. Payload was rejected."
+            exit 1
+          fi
+
+          echo "::notice::Smoke test posted to Discord successfully."
