@@ -39,6 +39,19 @@ mock_provider "google" {
       project_id = "oss-pulse-dev-test"
     }
   }
+
+  # Pin a regex-valid `name` on every dev `google_service_account` so
+  # IAM bindings that reference `<sa>.name` don't trip the provider's
+  # apply-time `service_account_id` regex (format:
+  # `projects/<project>/serviceAccounts/<email>`). The auto-mocked
+  # 8-char value fails the regex. No dev SA email is asserted in this
+  # file, so one universal mock is enough.
+  mock_resource "google_service_account" {
+    defaults = {
+      email = "mock-sa@oss-pulse-dev-test.iam.gserviceaccount.com"
+      name  = "projects/oss-pulse-dev-test/serviceAccounts/mock-sa@oss-pulse-dev-test.iam.gserviceaccount.com"
+    }
+  }
 }
 
 mock_provider "google" {
@@ -52,14 +65,22 @@ mock_provider "google" {
   }
 
   # Pin the Scheduler SA's computed `.email` so Invariants 5 and 6 can
-  # compare against a literal. Without this, both sides of the `==`
-  # resolve to "known after apply" under `mock_provider` and Terraform
-  # bails with "Unknown condition value" at plan time. Scoped to this
-  # file; shape matches what the real SA's email would be (SA ID + prod
-  # project ID).
+  # compare against a literal — without this, the SA's `.email` stays
+  # unknown across the dependency graph and the asserts trip Terraform's
+  # "Unknown condition value" at plan/apply time. Also pin `name` to a
+  # value that satisfies the google provider's apply-time
+  # `service_account_id` regex (`projects/<project>/serviceAccounts/<email>`);
+  # otherwise unrelated IAM bindings in iam.tf fail when the auto-mocked
+  # 8-char `name` doesn't match. These defaults apply to EVERY
+  # `google_service_account` in the prod plan, so every SA reports the
+  # same email/name here. Fine for this file — no assert distinguishes
+  # between SAs — but future test files that need to tell SAs apart
+  # should reach for per-run `override_resource` blocks instead of
+  # universal `mock_resource` defaults.
   mock_resource "google_service_account" {
     defaults = {
       email = "osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
+      name  = "projects/oss-pulse-prod-test/serviceAccounts/osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     }
   }
 }
