@@ -141,18 +141,20 @@ run "raw_buckets_have_soft_delete_disabled" {
 # --- Invariant 5: raw buckets have the right lifecycle ages ---------------
 # Prod: 14 days — enough time to re-derive an hour from GH Archive
 # (cost_model § 5.1). Dev: 7 days — tighter bound on dev storage
-# (DECISIONS § 1).
+# (DECISIONS § 1). `condition` is a set under the google v6 schema, so
+# `one()` unwraps the single block (and errors if more than one is ever
+# added, which would itself be a spec drift worth catching).
 
 run "raw_buckets_have_correct_lifecycle_ages" {
   command = plan
 
   assert {
-    condition     = google_storage_bucket.raw_events_prod.lifecycle_rule[0].condition[0].age == 14
+    condition     = one(google_storage_bucket.raw_events_prod.lifecycle_rule[0].condition).age == 14
     error_message = "raw_events_prod lifecycle age must be 14 days — cost_model § 5.1."
   }
 
   assert {
-    condition     = google_storage_bucket.raw_events_dev.lifecycle_rule[0].condition[0].age == 7
+    condition     = one(google_storage_bucket.raw_events_dev.lifecycle_rule[0].condition).age == 7
     error_message = "raw_events_dev lifecycle age must be 7 days — DECISIONS § 1 + cost_model § 5.1."
   }
 }
