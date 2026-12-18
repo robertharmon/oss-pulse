@@ -230,6 +230,46 @@ jobs:
           uv run dbt test --project-dir dbt --profiles-dir dbt --target dev
           --select resource_type:unit_test
 
+  dbt-build-empty:
+    # PR-tier (B11 M4): `dbt run --empty` compiles every model and
+    # runs its SQL with LIMIT 0. Catches schema / SQL errors + the
+    # contract-column shape without scanning data. BQ's 10 MiB per-query
+    # floor applies to each model (~9 queries at current DAG size ≈
+    # 90 MiB per run), well inside the PR-tier daily budget.
+    #
+    # NOT `dbt build --empty`: build would also re-run every data test
+    # (115) and unit test (60) with LIMIT 0 — 190 queries × 10 MiB
+    # = ~1.9 GiB per PR, as expensive as the full merge-tier job. Unit
+    # tests already run in `dbt-pr-check` (no BQ); data tests run in
+    # `dbt-build-dev` on merge. Scoping to `dbt run` on PR tier keeps
+    # the pre-merge schema check cheap without losing signal.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # for WIF OIDC token exchange
+    env:
+      DBT_PROJECT: oss-pulse-dev-2026
+      DBT_DATASET: osp_analytics_dev
+      DBT_RAW_DATASET: osp_raw_dev
+      OSP_ENV: dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_CI_SA }}
+      - run: uv sync --locked
+      - name: dbt deps
+        run: uv run dbt deps --project-dir dbt
+      - name: dbt run --empty (schema check, LIMIT 0 per model)
+        run: >-
+          uv run dbt run --empty --project-dir dbt --profiles-dir dbt
+          --target dev
+
   dbt-build-dev:
     # Merge-tier: full build + every data test. Fires on push to the
     # integration branch and (post-cutover) main. Also runnable via
