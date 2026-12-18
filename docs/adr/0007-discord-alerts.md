@@ -1,6 +1,8 @@
 # ADR 0007 — Discord webhooks instead of Slack for alert delivery
 
-> **Status:** Proposed
+> **Status:** Accepted — cascade applied 2026-12-07 (S14); Terraform
+> alert policy + `alerting_router/` package landed in dev. Prod
+> webhook secret value + CI → Discord smoke test ride with cutover.
 > **Date:** 2026-12-07
 > **Authors:** Robert Harmon
 > **Amends:** [`DECISIONS.md`](../../DECISIONS.md) §11 ("Slack webhook
