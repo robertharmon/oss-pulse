@@ -371,8 +371,13 @@ and its key are created.
   Pub/Sub → Cloud Run → Discord transformer function. `alerting_router/`
   package landed with routing logic; `terraform/alerting.tf` declares
   the alert policy + router Cloud Run function + Pub/Sub topic.
-  **Still open:** webhook secret shell population + CI → Discord smoke
-  test via `ci-alerts`. Prod alerting fires at cutover.
+  CI → Discord smoke test workflow landed S35
+  (`.github/workflows/ci-alerts.yml` — `workflow_dispatch`-only, posts
+  `{"content": "<msg>"}` to `DISCORD_WEBHOOK_URL` and fails if the HTTP
+  status isn't 204; payload format matches the router's output).
+  **Still open:** author populates `DISCORD_WEBHOOK_URL` in the
+  `ci-alerts` environment and runs the smoke test once to close the
+  webhook-works-end-to-end loop. Prod alerting fires at cutover.
 - [x] **Cutover runbook and smoke test.** `docs/cutover_runbook.md`
   (526 lines) landed S16 PR #111 + S16 PR #114 (Streamlit Community
   Cloud deploy fix). Staged steps: Environments check → Terraform
