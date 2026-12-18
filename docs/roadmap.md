@@ -302,14 +302,18 @@ approvals.
   empty secret shells, the two Cloud Run jobs, Scheduler jobs (paused +
   ignore-later-changes), Artifact Registry with cleanup policy,
   killswitch, alert policy, labels. Dev side fully executed + imported
-  per ADR 0008 (S19). **Still open:** `terraform test` (mock providers)
-  under `terraform/tests/` — initial scaffolding landed S33
-  (`basic.tftest.hcl`: 5 runs / 12 asserts over dev-dataset expiration,
-  prod no-default-expiration, raw-bucket UBLA, soft-delete-off,
-  lifecycle ages); follow-ups extend coverage per subject. Done-criterion
-  lowered to `fmt` + `validate` + `test` passing in CI (see C6 below)
-  plus access-matrix-diff CODEOWNERS review (verifier trio deferred
-  past v1).
+  per ADR 0008 (S19). `terraform test` coverage complete at the
+  structural level across S33+S34 — 11 `.tftest.hcl` files, 72 runs /
+  224 asserts over every `.tf` subject (buckets, datasets, scheduler,
+  tables, artifact_registry, wif, iam, killswitch, alerting,
+  cloud_run_jobs, secrets, service_accounts), all offline via
+  `mock_provider`. Deferred past this coverage push: the member-string
+  follow-ups to iam/killswitch/cloud_run_jobs (require `command = apply`
+  + per-run `override_resource` to distinguish SAs by email — not worth
+  the mock complexity until a privilege-escalation drift actually
+  appears). Done-criterion met: `fmt` + `validate` + `test` passing in
+  CI (see C6 below) plus access-matrix-diff CODEOWNERS review (verifier
+  trio deferred past v1).
   **Moves to the cutover:** C3's `terraform init` against the state
   bucket, and C5's "apply from a clean clone".
 - [~] **C6 Terraform CI.** Done for `terraform fmt` + `terraform
