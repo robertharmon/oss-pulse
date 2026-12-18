@@ -200,10 +200,16 @@ drift silently if nobody closes the loop:
   items become roadmap bullets or ADRs instead).
 - **`QUESTIONS.md`** — move items from Open to Answered if the session
   resolved them.
+- **`docs/adr/*.md`** — if the session accepted or fully implemented an
+  ADR, flip its `Status:` header line (`Proposed` → `Accepted`, add
+  "implementation complete" when applicable), and append a change-log
+  entry at the bottom of the ADR. ADR bodies describe state at decision
+  time and stay intact; only the header and change log get kept current.
 
 Learned via the 2026-12-18 doc audit: the roadmap had 15 stale status
-markers accumulated across six sessions because nobody flipped them in
-the sessions that did the work. Close the loop in-session.
+markers accumulated across six sessions, plus two ADRs stuck at
+"Proposed" while fully implemented, because nobody flipped them in the
+sessions that did the work. Close the loop in-session.
 
 Current subsystems in use for the Decision Log:
 
