@@ -303,17 +303,21 @@ approvals.
   ignore-later-changes), Artifact Registry with cleanup policy,
   killswitch, alert policy, labels. Dev side fully executed + imported
   per ADR 0008 (S19). **Still open:** `terraform test` (mock providers)
-  under `terraform/tests/` — none authored yet; done-criterion lowered
-  to `fmt` + `validate` passing in CI (see C6 below) plus
-  access-matrix-diff CODEOWNERS review (verifier trio deferred past v1).
+  under `terraform/tests/` — initial scaffolding landed S33
+  (`basic.tftest.hcl`: 5 runs / 12 asserts over dev-dataset expiration,
+  prod no-default-expiration, raw-bucket UBLA, soft-delete-off,
+  lifecycle ages); follow-ups extend coverage per subject. Done-criterion
+  lowered to `fmt` + `validate` + `test` passing in CI (see C6 below)
+  plus access-matrix-diff CODEOWNERS review (verifier trio deferred
+  past v1).
   **Moves to the cutover:** C3's `terraform init` against the state
   bucket, and C5's "apply from a clean clone".
 - [~] **C6 Terraform CI.** Done for `terraform fmt` + `terraform
-  validate` (live in `ci.yml` since S10). `terraform test` not yet
-  landed (needs test files under `terraform/tests/`; in-scope before
-  cutover but low risk at solo-author scale). `plan` and `apply`
-  against prod need prod to exist, so **they first run at the cutover**,
-  through `prod-plan` and `prod-apply`.
+  validate` (live in `ci.yml` since S10) and `terraform test` (S33,
+  `ci.yml` job `terraform-test`; offline via `mock_provider`, no
+  credentials). `plan` and `apply` against prod need prod to exist, so
+  **they first run at the cutover**, through `prod-plan` and
+  `prod-apply`.
 - [-] **B11 verifiers landing with their targets** (deferred from M2):
   access matrix ↔ Terraform diff; retention / soft-delete / cleanup-policy
   scanner (cost model §7); and a dev-dataset-expiration scanner
