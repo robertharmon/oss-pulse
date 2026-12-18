@@ -21,7 +21,7 @@
 -- Window: trailing 30 days ending current_date() (contract §5.6 +
 -- §5.3 inclusive-window convention — today and the 29 days before).
 
-{{ config(tags=['reconciliation']) }}
+{{ config(tags=['reconciliation', 'R-06']) }}
 
 -- (a) Per-bucket sum vs fct count.
 with mart_bucket_sums as (

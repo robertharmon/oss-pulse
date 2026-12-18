@@ -12,7 +12,7 @@
 -- within the last 72 hours, plus any hour within the last 24 hours (the
 -- "last 24" check in §5.8). Empty audit → no rows → trivially pass.
 
-{{ config(tags=['reconciliation']) }}
+{{ config(tags=['reconciliation', 'R-07']) }}
 
 with window_hours as (
     select distinct event_hour

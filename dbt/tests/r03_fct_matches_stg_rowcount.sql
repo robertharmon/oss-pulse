@@ -5,7 +5,7 @@
 --
 -- Window: last 72 hours of `event_hour` (raw retention, §4.1).
 
-{{ config(tags=['reconciliation']) }}
+{{ config(tags=['reconciliation', 'R-03']) }}
 
 with stg_per_hour as (
     select

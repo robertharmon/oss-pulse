@@ -5,7 +5,7 @@
 -- the 89 days before, inclusive — contract §5.5 + §5.3 inclusive-
 -- window convention).
 
-{{ config(tags=['reconciliation']) }}
+{{ config(tags=['reconciliation', 'R-05']) }}
 
 with mart_sums as (
     select
