@@ -1,6 +1,6 @@
 # Decision Log
 
-> **34 sessions**, most recent 2026-12-18. A session-indexed history of
+> **35 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -43,6 +43,7 @@
 | 32 | 2026-12-18 | [BQ Protection Tail; Tracker-Rule Iteration; M6 Query Checks](Session32_20261218_bq_protection_tail.md) | Foundation & Governance / Analytics & Modeling |
 | 33 | 2026-12-18 | [Terraform Test Scaffolding And Coverage](Session33_20261218_terraform_test_scaffolding_and_coverage.md) | Infrastructure & Cloud / Foundation & Governance |
 | 34 | 2026-12-18 | [Terraform Test Coverage Cap](Session34_20261218_terraform_test_coverage_cap.md) | Infrastructure & Cloud |
+| 35 | 2026-12-18 | [M7 Deploy And Alerting Wiring](Session35_20261218_m7_deploy_and_alerting_wiring.md) | Orchestration & Observability / Infrastructure & Cloud |
 
 ---
 
@@ -1311,6 +1312,30 @@ decisions.
 ## Subsystem: Orchestration & Observability
 
 Scheduling, retries, alerting, dashboards, consumer layer.
+
+- **S35** `m7 deploy and alerting wiring` — Close the two
+  agent-actionable M7 bullets. Two PRs. **#216** `.github/workflows/
+  deploy.yml` — single job, three sequential `gcloud run jobs deploy
+  --source` steps (ingest / dbt / language), WIF auth, `prod-deploy`
+  environment-gated. `concurrency: deploy` with
+  `cancel-in-progress: false` so an in-flight deploy never gets
+  cancelled mid-way through the three gcloud calls. Required
+  cutover-time vars named in roadmap note: GCP_PROD_WIF_PROVIDER,
+  GCP_PROD_DEPLOY_SA, GCP_PROD_PROJECT, GCP_PROD_REGION. M7 Deploy
+  workflow bullet `[ ]` → `[~]` (first fire gates on cutover).
+  **#217** `.github/workflows/ci-alerts.yml` — `workflow_dispatch`-
+  only Discord webhook smoke test. Posts the router's output shape
+  (`{"content": "<msg>"}`, per `alerting_router/src/osp_alerting/
+  routing.py`) to `$DISCORD_WEBHOOK_URL` and fails if HTTP status
+  isn't 204. Bypasses the full GCP alert chain so it can run before
+  cutover. No external actions used (default shell + python3 +
+  curl), nothing to SHA-pin. M7 Alerting `[~]` "Still open" narrowed
+  to author-side setup; C8 `[ ]` → `[~]`. Design decision: one job
+  with sequential steps, not matrix — matrix would create three
+  separate environment-approval prompts. Design decision:
+  workflow_dispatch only for ci-alerts, no cron — weekly liveness
+  check doesn't pay back the Discord noise cost. Session ran clean,
+  no iteration needed on either PR.
 
 - **S06** `design-only` — What triggers what?
   Two Scheduler jobs call Cloud Run jobs' `:run` API with `run.invoker`
