@@ -1,6 +1,6 @@
 # Decision Log
 
-> **30 sessions**, most recent 2026-12-18. A session-indexed history of
+> **31 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -39,6 +39,7 @@
 | 28 | 2026-12-17 | [M4 Reconciliation + Metamorphic Tests; First Latent Bug Caught](Session28_20261217_m4_reconciliation_and_metamorphic.md) | Analytics & Modeling / Data Ingestion |
 | 29 | 2026-12-17 | [M4 Red-Team + B11 Verifiers; Second Quota Incident](Session29_20261217_m4_red_team_and_b11_verifiers.md) | Analytics & Modeling / Foundation & Governance |
 | 30 | 2026-12-18 | [dbt-build-empty Quota-Tail; B11 M4 Trio Complete](Session30_20261218_dbt_build_empty_quota_tail.md) | Analytics & Modeling |
+| 31 | 2026-12-18 | [Documentation Audit; CI Path-Filter; Cross-Session Tracker Rule](Session31_20261218_documentation_audit.md) | Foundation & Governance |
 
 ---
 
@@ -301,6 +302,37 @@ CLAUDE.md, ADRs, session docs.
   CI saw #188's test diff as this PR's), fixed via rebase
   + `--force-with-lease` push — worth remembering for future
   high-velocity sessions.
+
+- **S31** `documentation audit; CI path-filter; cross-session
+  tracker rule` — Why did the agent start Session 31 trying to do
+  M4 (b) when (b) had been done four sessions ago? Six PRs
+  closing out six sessions of silent documentation drift + one
+  procedural fix. **#192** audited `docs/roadmap.md`: 15 status
+  flips across M2/M4/M5/M6/M7 + a change-log entry. **#193**
+  Tier 1: 7 flips in `FOUNDATION_BACKLOG.md`, deleted the
+  resolved §4.2 drift item from `OPEN_LOOPS.md` and added two
+  new items from S29 structural learnings (`dbt-build-dev`
+  state-selector scoping, prose parser for §5.1/§5.2),
+  rewrote CLAUDE.md's "Not yet runnable" line. **#194** split
+  the three dbt CI jobs into a new `ci-dbt.yml` workflow with
+  `paths-ignore` on docs-only PRs — closes the pattern that
+  burned ~2.4 GiB BQ per docs PR for zero signal; the short-
+  term fix complements the merge-tier state-selector OPEN_LOOP.
+  **#195** codified the drift fix in CLAUDE.md's Project memory
+  section: at session end, flip status markers in
+  roadmap/FOUNDATION_BACKLOG, delete closed OPEN_LOOPS items,
+  move resolved QUESTIONS to Answered — same time as writing
+  the session doc, not later. **#196** Tier 2: removed stale
+  "Known gap" workaround in author_setup.md §2.3 (Terraform
+  owns the grant now), flipped cost_model §9 item 2 to done
+  (S29/S30 measurement: 10 MiB per-query floor applies to
+  `LIMIT 0` queries, 190 ops × 10 MiB ≈ 1.9 GiB per full
+  `dbt build --empty`), updated coverage_baseline M-01
+  comment. **#197** Tier 3 spot-check: ADR 0006 (language-
+  lookup) and ADR 0007 (Discord) flipped Proposed → Accepted;
+  other Tier 3 docs clean. Session doubles as the first
+  exercise of the new rule — every tracker got its update in
+  the same session as the doc.
 
 ## Subsystem: Infrastructure & Cloud
 
