@@ -59,17 +59,6 @@ Status markers:
 
 ## Code cleanups
 
-- [ ] **`dbt-build-dev` merge-tier scoping — state-selectors.** Every
-  merge to `build/agentic` fires a full `dbt build` at ~1.66 GiB. Session 29
-  saw six merges exhaust the daily 10 GiB BQ quota (S29 doc §6, Session 29
-  learning §2). The S27 CI tier split prevents PR-churn exhaustion but not
-  merge-velocity exhaustion. Scoping `dbt-build-dev` to `state:modified+`
-  (changed models + descendants) would cut per-merge cost ~5-10×. Needs
-  CI-side state artifact cache (e.g. upload `target/manifest.json` as an
-  artifact after each merge, pass as `--state` to subsequent runs).
-  Not a cutover blocker (prod won't see this velocity) but tightens
-  portfolio-build cadence.
-
 - [ ] **Extend contract-schema diff to §5.1 + §5.2 (`fct_events`,
   `dim_*`).** PR #187's verifier compares markdown column tables in
   §5.3–§5.6 against `dbt/models/marts/schema.yml`. §5.1 and §5.2 describe
