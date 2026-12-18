@@ -1,6 +1,6 @@
 # Decision Log
 
-> **31 sessions**, most recent 2026-12-18. A session-indexed history of
+> **32 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -40,6 +40,7 @@
 | 29 | 2026-12-17 | [M4 Red-Team + B11 Verifiers; Second Quota Incident](Session29_20261217_m4_red_team_and_b11_verifiers.md) | Analytics & Modeling / Foundation & Governance |
 | 30 | 2026-12-18 | [dbt-build-empty Quota-Tail; B11 M4 Trio Complete](Session30_20261218_dbt_build_empty_quota_tail.md) | Analytics & Modeling |
 | 31 | 2026-12-18 | [Documentation Audit; CI Path-Filter; Cross-Session Tracker Rule](Session31_20261218_documentation_audit.md) | Foundation & Governance |
+| 32 | 2026-12-18 | [BQ Protection Tail; Tracker-Rule Iteration; M6 Query Checks](Session32_20261218_bq_protection_tail.md) | Foundation & Governance / Analytics & Modeling |
 
 ---
 
@@ -1207,6 +1208,33 @@ decisions.
   before M4 can tag `m4-done`. Learning: quota-tail PRs are
   first-class artifacts — park the correct code with a "waiting
   for quota" status rather than re-deriving the fix next day.
+
+- **S32** `BQ protection tail; tracker-rule iteration; M6 query
+  checks` — Does state-selector scoping close the biggest-remaining
+  BQ cost gap, and can dashboard queries be validated at PR-tier
+  without hitting real data? Three PRs. **#199** extends CLAUDE.md's
+  session-end tracker rule to cover ADR `Status:` + change-log
+  updates; tier 3 of the S31 audit found two ADRs stuck at
+  "Proposed" while implemented. **#200** scopes both `dbt-build-dev`
+  and `dbt-pr-check` via `--select state:modified+` against a
+  cached manifest (actions/cache@v6.1.0). Expected reduction:
+  merge-tier ~1.66 GiB -> ~100-300 MiB (5-10×), PR-tier unit
+  tests ~600 MiB -> ~50-100 MiB (6-12×). Falls back to full scope
+  on cold cache. Closes S29's biggest-remaining OPEN_LOOP; the
+  entry was deleted in-session per the #195 rule. **#201**
+  `scripts/check_dashboard_queries.py` + `dashboard-query-dry-runs`
+  CI job — builds each of the 4 dashboard mart queries using
+  `data.py`'s 2 snapshot / 2 non-snapshot split, runs each through
+  `bq query --dry_run` (0 bytes billed), and regex-checks no
+  `CURRENT_DATE` in any assembled SQL (cost_model §4.4). Closes
+  M6 Query checks `[ ]` → `[x]` in-session. Mid-session the day's
+  BQ quota exhausted from merge-velocity (state-selector cold-
+  start plus pre-filter merges earlier this week); author raised
+  the custom quota 10 GiB → 20 GiB to finish S32, with a lower-
+  back-tomorrow reminder captured in the session doc §5. Full
+  BQ-protection stack now complete at the structural level: CI
+  tier split (S27), docs path-filter (S31), state-selector
+  scoping (S32).
 
 ## Subsystem: Orchestration & Observability
 
