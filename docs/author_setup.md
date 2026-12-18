@@ -187,19 +187,13 @@ on the `osp-budget-dev` topic.
    ```
    **Done when** the function's log shows `kill switch: simulated` with
    `cost_amount: 99.0`.
-   - **Known gap (Session 09, 2026-12-01):** `deploy.sh` doesn't grant
-     the trigger service account `roles/serviceusage.serviceUsageConsumer`,
-     which 2nd-gen Cloud Functions Eventarc triggers now require. First
-     `deploy ... simulate` fails with a `403 ... serviceusage.services.use`
-     error. Workaround until `deploy.sh` is updated (tracked in
-     `OPEN_LOOPS.md`):
-     ```bash
-     gcloud projects add-iam-policy-binding oss-pulse-dev-<yyyy> \
-       --member="serviceAccount:osp-killswitch-dev@oss-pulse-dev-<yyyy>.iam.gserviceaccount.com" \
-       --role=roles/serviceusage.serviceUsageConsumer \
-       --condition=None
-     # wait ~60s for IAM propagation, then re-run ./deploy.sh deploy ...
-     ```
+   - **Prerequisite grants** (`roles/serviceusage.serviceUsageConsumer`
+     for the trigger service account, plus `billing.projectManager`,
+     `browser`, `billing.viewer`) are now applied by `terraform apply`
+     from `terraform/iam.tf` (S13 C5). `deploy.sh`'s header comments
+     list them as "handled by `terraform apply` as of C5 part 6b."
+     Earlier versions of this runbook listed a manual workaround for
+     the serviceUsageConsumer grant; it's no longer needed.
 2. **Switch it live** (same command, `live` instead of `simulate`).
    Optionally drill again to watch billing unlink, then re-link billing in
    the Console (Billing → Account management). The function itself stops
