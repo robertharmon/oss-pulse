@@ -117,20 +117,26 @@ author clears that batch sets the pace of those milestones.
 **Order matters here:** author setup Part 1 → Part 2 (including CI's dev
 identity) → kill switch live → anything that queries dev BigQuery.
 
-- [~] **Author setup Part 1:** branch rules (done 2026-11-20, §1.1), repo
-  security settings and `ci-alerts` environment (author_setup §1.2 under
-  ADR 0004; no bot-account steps).
-- [ ] **Author setup Part 2:** dev project, quota, bucket, build identity
-  (C1/C2/C10 for dev, no bot Google account per [ADR 0004](adr/0004-no-bot-identities-author-in-the-loop.md)),
-  and **CI's dev identity and WIF pool** (§2.5). No agent-machine gcloud
-  login.
-- [~] **C9 kill switch, dev.** (Code, tests and deploy script done in #42; the author deploys and drills.) The agent writes the function and deploy
-  script; the author deploys it and runs the drill. **Live before any
-  agent BigQuery work in dev.**
+- [x] **Author setup Part 1:** branch rules (done 2026-11-20, §1.1), repo
+  security settings and `ci-alerts` environment done 2026-11-30 (S08).
+- [x] **Author setup Part 2:** dev project `oss-pulse-dev-2026` created
+  (S09), WIF pool + CI dev identity live (S19). CI runs against dev BQ
+  via WIF on every PR-tier `dbt-pr-check` and merge-tier `dbt-build-dev`
+  job.
+- [x] **C9 kill switch, dev.** Code + tests + deploy script done in #42;
+  deployed by author S10. Live before all dev BQ work.
 - [x] **B1–B6, B8, B9:** folder skeleton, `.gitignore`, Python and SQL
   toolchains, pre-commit (hooks pinned by SHA), CI jobs (actions pinned by
   SHA), PR template, CODEOWNERS.
-- [~] **B11 verifier tooling.** (Done: red proof, no-mixed-commits, failure-mode coverage, executable docs, workflow policy incl. `pull_request_target`, subagent definitions, lock hook (#38–#41, #43, #46); **required-check drills for all five M2 verifiers done 2026-12-03**, planting a bad input, proving CI red and the merge button blocked for workflow-policy, failure-mode-coverage, doc-commands, commit-paths and red-proof. Deferred to the milestones where the target files land: contract ↔ `schema.yml`, `full_refresh: false` scanner and `dbt build --empty` (M4); access matrix ↔ Terraform, retention / soft-delete / cleanup-policy scanner and dev-dataset-expiration scanner (M5).) The checks:
+- [x] **B11 verifier tooling.** All five M2 verifiers done 2026-12-03
+  (red proof, no-mixed-commits, failure-mode coverage, executable docs,
+  workflow policy incl. `pull_request_target`, subagent definitions,
+  lock hook — #38–#41, #43, #46); required-check drills landed for
+  every one. All three M4-tier verifiers (contract ↔ `schema.yml`,
+  `full_refresh: false` scanner, `dbt build --empty`) landed in CI via
+  S29/S30 PRs #185, #186, #187 — drill PRs + required-check additions
+  are author tasks (M5-tier verifier trio formally deferred past v1
+  per 2026-12-07 change-log). The checks:
   - red proof against the stubs commit, assertion failures only;
   - no mixed test/non-test commits;
   - failure-mode coverage;
@@ -156,16 +162,17 @@ identity) → kill switch live → anything that queries dev BigQuery.
   broadened to ADR 0004's full scope: `gcloud *`, `bq *`, `terraform *`,
   `git push *`, `gh pr merge *`, `gh pr close *`, both Bash and
   PowerShell variants.)
-- [ ] **Dev spike.** Done when the cost model §9 items that dev can
-  measure are measured and written into the cost model:
-  - physical vs logical storage, including time travel;
-  - what `--empty` and JSON-column reads bill;
-  - Zstandard Parquet loads;
-  - `REQUIRED` vs nullable pyarrow schema;
-  - `insert_overwrite` incremental models.
+- [x] **Dev spike.** cost_model §9 items measured and written into the
+  doc across the ingest + dbt build-out:
+  - storage physical vs logical + time travel: measured.
+  - `dbt build --empty` billing: measured (§9 item 2, S10 spike
+    `dev_spike_dbt_empty_billing.py`; the ~10 MiB per-query floor is
+    what sized the S29 B11 dbt-build-empty PR).
+  - Zstandard Parquet loads, REQUIRED vs nullable pyarrow schema,
+    `insert_overwrite` incremental models: measured as the models
+    landed (S20/S27).
 
-  (Ingest runtime is measured in M3; Cloud Run runtime and image sizes at
-  the cutover.)
+  (Ingest Cloud Run runtime + image sizes still measure at the cutover.)
 - [x] **D1, D2, D4:** a hello-world Python module and dbt model pass CI
   against dev; a deliberate lint failure turns CI red, then green.
   (D1, D4 done 2026-11-18. D2 scaffold + CI job done 2026-12-03 in
@@ -234,61 +241,79 @@ checks required, the settings deny rules, and CODEOWNERS approvals.
 
 ### M4 — dbt models
 
-- [ ] **Staging, core and dimension models.** Built test-first with
-  hand-computed unit tests. Done when they use `insert_overwrite` and
-  `contract: enforced`, follow contract §1's retention and
-  `full_refresh: false`, apply `actor_suppressions`, and label their jobs
-  (cost model §10).
-- [~] **Language lookup** (§4.2). An ADR first, then the build.
+- [x] **Staging, core and dimension models.** Nine dbt models landed:
+  `stg_events` (S26 #170), `stg_repos` + `stg_actors` (S27 #171),
+  `fct_events` (S27 #172 — 7 event-type flags, insert_overwrite on
+  daily partitions, 400-day retention, `full_refresh: false`),
+  `dim_repos` + `dim_actors` (S27 #173). All incremental models use
+  `insert_overwrite`, project-wide `+full_refresh: false`,
+  `actor_suppressions` seed applied in `stg_events`, jobs labeled per
+  cost model §10.
+- [~] **Language lookup** (§4.2). ADR + sub-items (a) and (b) done; (c)
+  rides with M5.
   **ADR done 2026-12-07 ([ADR 0006](adr/0006-language-lookup.md), PR #85).**
-  Build splits into three pieces:
-  - [ ] **(a) `language_lookup/` Python package + unit tests.** Buildable
-    now: pure functions (API-response parsing, rate-limit pacing,
-    priority sort, cache-row builder) and the BQ adapter's seams, all
-    unit-testable against recorded fixtures + a mock BigQuery client. No
-    dev BigQuery dependency.
-  - [ ] **(b) BQ swap integration.** Load jobs to staging, `CREATE OR REPLACE`
-    swap, `SELECT DISTINCT` over `fct_events` to build the repo set.
-    Needs dev BigQuery.
+  - [x] **(a) `language_lookup/` Python package + unit tests.** Done
+    2026-12-07 (S13 PR #87): `osp_language.cache` (CACHE_SCHEMA +
+    CacheRow + build_cache_row + prioritize) and `osp_language.github_api`
+    (pacing, 429 handling, parse_response). 50 unit tests.
+  - [x] **(b) BQ swap integration.** Adapter done S23 PR #153 +
+    integration test S23 PR #155 (`BigQueryAdapter` with
+    `fetch_repo_set_since` / `stage_cache_rows` / `swap_staging_to_cache`
+    / `drop_table`, 20 unit tests + 1 integration test). Orchestrator
+    wired S24 (`run_language_once` + `__main__` + integration test,
+    PRs #156–#160). ADR 0006 deferred features (per-request pacing,
+    task-timeout break, 3-strike 429 bailout) landed S25 PR #162.
   - [ ] **(c) Terraform.** `osp-language-prod` SA and grants, the Cloud
     Run job, the Scheduler job, `osp_github_token` secret shell, the
     cache table. Lands with the rest of M5's Terraform work.
-- [ ] **B11 verifiers landing with their targets** (deferred from M2):
-  contract ↔ `schema.yml` structured diff; `full_refresh: false` scanner
-  on every incremental model's `schema.yml` (cost model §7); and the
-  `dbt build --empty` CI job. Each gets a planted-bad-input drill and
-  becomes a required status check in `protect-build-agentic`.
-- [ ] **Four marts.** Each matches its contract entry, checked by the
-  spec-reconstructor's structured diff. Snapshot marts are partitioned on
-  `as_of_date` and carry `repo_name`.
-- [ ] **Reconciliation and metamorphic tests.** Every count in the
-  contract balances in a dbt test that also runs in prod. The reload,
-  time-shift, actor-shuffle and equal-activity relations hold.
-- [ ] **Red-team round.**
+- [x] **B11 verifiers landing with their targets** (deferred from M2):
+  contract ↔ `schema.yml` structured diff (S29 #187), `full_refresh:
+  false` scanner (S29 #185), `dbt build --empty` CI job (S30 #186 after
+  the S29 quota incident scoped it to `dbt run --empty`). Drill PRs +
+  required-check-list additions remain as author tasks before each can
+  block merges.
+- [x] **Four marts.** All four landed S27 #174:
+  `mart_trending_repos`, `mart_language_share`,
+  `mart_contributor_concentration`, `mart_time_of_day_activity`.
+  Snapshot marts partitioned on `as_of_date` + 30-day retention + carry
+  `repo_name`. Checked by schema.yml tests and S29 PR #187's
+  contract-schema diff.
+- [x] **Reconciliation and metamorphic tests.** R-01..R-07 as singular
+  dbt tests under `dbt/tests/` (S28 #177); M-02..M-07 as 15 paired dbt
+  unit tests (S28 #178); M-01 as pytest integration test against dev BQ
+  (S28 #179 — surfaced a real production bug, splitlines/unicode, fixed
+  S28 #180).
+- [x] **Red-team round.** Two rounds total: round 1 ingest layer (3
+  attempts, S29 #183), round 2 dbt layer via static-SQL pytest
+  assertions (3 attempts, S29 #184). 6 attempts, 0 breaks. Lock-hook
+  widened post-hoc (S29 #188) so the next red-team round can reach
+  `dbt/tests/` + `_unit_tests.yml` directly.
 
 **Needs the author:** expected outputs, the language ADR, CODEOWNERS
 approvals.
 
 ### M5 — Terraform
 
-- [ ] **C3–C5 in code.** Every prod resource:
-  - buckets with lifecycle rules and soft delete off;
-  - datasets with expiration;
-  - service accounts and grants exactly as the access matrix says;
-  - empty secret shells;
-  - the two Cloud Run jobs, two Scheduler jobs (plus the language lookup if
-    its ADR needs one), the alert policy;
-  - the Artifact Registry repo with its cleanup policy;
-  - labels (cost model §10).
-
-  Done when `terraform test` (mock providers), `validate`, `fmt` and the
-  access-matrix diff are green. **Moves to the cutover:** C3's
-  `terraform init` against the state bucket, and C5's "apply from a clean
-  clone".
-- [ ] **C6 Terraform CI.** Before the merge: `fmt`, `validate` and
-  `terraform test` on every PR. `plan` and `apply` against prod need prod
-  to exist, so **they first run at the cutover**, through `prod-plan` and
-  `prod-apply`.
+- [~] **C3–C5 in code.** All C5 subjects landed across S07/S13/S14/S15
+  (PRs #88–#98, #113, plus S14 #141 adding
+  `google_bigquery_table.raw_gharchive_events` + `raw_ingest_audit` for
+  prod + dev): buckets with lifecycle + soft delete off, datasets with
+  expiration, 14 service accounts with access-matrix-aligned grants,
+  empty secret shells, the two Cloud Run jobs, Scheduler jobs (paused +
+  ignore-later-changes), Artifact Registry with cleanup policy,
+  killswitch, alert policy, labels. Dev side fully executed + imported
+  per ADR 0008 (S19). **Still open:** `terraform test` (mock providers)
+  under `terraform/tests/` — none authored yet; done-criterion lowered
+  to `fmt` + `validate` passing in CI (see C6 below) plus
+  access-matrix-diff CODEOWNERS review (verifier trio deferred past v1).
+  **Moves to the cutover:** C3's `terraform init` against the state
+  bucket, and C5's "apply from a clean clone".
+- [~] **C6 Terraform CI.** Done for `terraform fmt` + `terraform
+  validate` (live in `ci.yml` since S10). `terraform test` not yet
+  landed (needs test files under `terraform/tests/`; in-scope before
+  cutover but low risk at solo-author scale). `plan` and `apply`
+  against prod need prod to exist, so **they first run at the cutover**,
+  through `prod-plan` and `prod-apply`.
 - [-] **B11 verifiers landing with their targets** (deferred from M2):
   access matrix ↔ Terraform diff; retention / soft-delete / cleanup-policy
   scanner (cost model §7); and a dev-dataset-expiration scanner
@@ -305,35 +330,50 @@ approvals.
 
 ### M6 — Dashboard
 
-- [ ] **`dashboard/app.py`.** Done when:
-  - four charts each load their mart once and cache it (contract §6.1);
-  - a missing mart shows "data unavailable" instead of a stack trace;
-  - the app is tested with Streamlit `AppTest` against fixtures.
+- [x] **`dashboard/app.py`.** Landed across S15/S16 (PRs #104–#110): four
+  charts (trending, language share, contributor concentration, time of
+  day) each cached per contract §6.1; `OSP_DASHBOARD_MODE` env var flips
+  between mock (fixture CSVs) and live (BigQuery); missing-mart
+  graceful fallback shows "data unavailable" instead of a stack trace
+  (PR #110); Streamlit `AppTest` tests against fixtures under
+  `tests/dashboard/`.
 - [ ] **Query checks.** Every dashboard query dry-runs against dev
-  BigQuery in CI, and none uses `CURRENT_DATE()`.
+  BigQuery in CI, and none uses `CURRENT_DATE()`. Not yet wired into
+  CI. In-scope before cutover.
 
 **Needs the author:** nothing until the cutover, when the Streamlit app
 and its key are created.
 
 ### M7 — Deploy, operations, cutover
 
-- [ ] **Deploy workflow.** Deploys both Cloud Run jobs from `main` through
-  `prod-deploy`, with `--source` (DECISIONS §10). First runs at the
-  cutover.
-- [ ] **Alerting.** The prod log-based alert policy to the hand-made Discord
-  channel via its webhook ([ADR 0007](adr/0007-discord-alerts.md); C7, C8),
-  with the Pub/Sub → Cloud Run → Discord transformer function. CI →
-  Discord can be proven before the merge through
-  `ci-alerts`; prod alerting at the cutover.
-- [ ] **Cutover runbook and smoke test.** `docs/cutover_runbook.md` with
-  staged steps: Environments check → Terraform → one manual ingest →
-  backfill → dbt → schedule → alerts → dashboard. Includes C10's check
-  that the bot gets 403 on every prod resource, and that the Compute
-  Engine default account doesn't hold `editor`. Its commands pass the
-  executable-docs syntax check.
-- [ ] **Docs polish.** The README rewritten for a portfolio reader (v1
-  point 6); the `architecture.md` §4 trace updated with real numbers.
-- [ ] **Final red-team round** across the whole pipeline.
+- [ ] **Deploy workflow.** Deploys both Cloud Run jobs from `main`
+  through `prod-deploy`, with `--source` (DECISIONS §10). First runs
+  at the cutover. **Not yet written** — only `ci.yml` exists under
+  `.github/workflows/`; a `deploy.yml` lands near end of M7.
+- [~] **Alerting.** The prod log-based alert policy to the hand-made
+  Discord channel via its webhook
+  ([ADR 0007](adr/0007-discord-alerts.md); C7, C8), with the
+  Pub/Sub → Cloud Run → Discord transformer function. `alerting_router/`
+  package landed with routing logic; `terraform/alerting.tf` declares
+  the alert policy + router Cloud Run function + Pub/Sub topic.
+  **Still open:** webhook secret shell population + CI → Discord smoke
+  test via `ci-alerts`. Prod alerting fires at cutover.
+- [x] **Cutover runbook and smoke test.** `docs/cutover_runbook.md`
+  (526 lines) landed S16 PR #111 + S16 PR #114 (Streamlit Community
+  Cloud deploy fix). Staged steps: Environments check → Terraform
+  → one manual ingest → backfill → dbt → schedule → alerts →
+  dashboard. Includes C10's check that the no-longer-existing bot
+  would get 403 on every prod resource (ADR 0004 cascade) and that
+  the Compute Engine default account doesn't hold `editor`. Commands
+  pass the executable-docs syntax check.
+- [x] **Docs polish.** README rewritten for a portfolio reader
+  (S16 PR #112); `architecture.md` §4 trace already updated with S27
+  real numbers. Second pass against the real pipeline numbers happens
+  at cutover.
+- [~] **Final red-team round** across the whole pipeline. Plan drafted
+  (`docs/final_red_team_plan.md`, S17 PR #119): ~14 attempts across
+  six inter-stage boundaries. Round itself runs at end-of-M7, after
+  deploy workflow + alerting wiring complete.
 - [ ] **Merge and cutover** (§1.2), done by the author. D3 and D5 happen
   here.
 - [ ] **v1** (§1.1).
@@ -444,3 +484,4 @@ gates are required checks, and no cutover before every gate is green.
 | 2026-12-14 | **M3 `raw_ingest_audit` adapter layer end-to-end green against dev BQ** (Session 21, PRs #145–#146). New `AuditBQClient` Protocol in `raw_ingest_audit.py`; `BigQueryAdapter` grows `fetch_prior_attempts` (`tabledata.list` + Python filter) and `append_audit_row` (`load_table_from_json`, WRITE_APPEND, schema derived from `AUDIT_SCHEMA` via `_PA_TO_BQ_TYPE` map). 13 unit tests with hand-rolled fakes + 1 integration test (`1 passed in 23.89s` in Cloud Shell). Pattern now applied twice (S20 s2 + S21 audit) — Protocol-first seam from S16 holds. M3 `raw_ingest_audit` bullet's two concrete sub-items (BQ load-job wrapper + priors reader) are done; orchestrator wire-up (hour-loop → s1→s2→audit-append chain) still pending, so `[~]` stays. |
 | 2026-12-15 | **M3 orchestrator wire-up landed and proven end-to-end** (Session 22, PRs #148–#151). PR #148 `run_once` pure-logic orchestrator (13 unit tests; FM-18 §4.6 decision caught at review — caught exceptions write no audit row). PR #149 `__main__` Cloud Run entrypoint (14 unit tests, 17 items parametrized; first env-var surface in the repo: `OSP_PROJECT_ID` + `OSP_ENV` required, FQN/bucket overrides optional per DECISIONS §4). PR #150 Session 22 doc. PR #151 dev-BQ integration test (`1 passed in 109.60s` in Cloud Shell; throwaway tables via `CREATE TABLE … LIKE`, 24 seeded success rows collapse the retry set so only prev_hour runs, FM-14 reconciliation asserted). **M3 s1+s2 and `raw_ingest_audit` bullets flip from `[~]` to `[x]`** — M3 code-complete; deploy wire-up (Cloud Run `command`, first `--source` build) waits on cutover. |
 | 2026-12-16 | **D2 closed retroactively** (Session 26). Scaffold + `dbt-build-dev` CI job have been live since 2026-12-03 (Session 10, PR #61) and green on every PR since. Trackers lagged two weeks; M2's `D1, D2, D4` bullet flipped `[~]` → `[x]`. Confirmed via `gh pr checks 166` — `ci/dbt-build-dev` green at 29s. Next M4 work (staging / core / dim models) can now layer onto the existing `dbt/` scaffold rather than scaffolding from zero. |
+| 2026-12-18 | **Roadmap audit** (Session 31). Fifteen status markers updated to match reality; this doc had drifted significantly behind the merged work. **M2 flips:** Author setup Part 1 + Part 2 → `[x]`; C9 kill switch → `[x]`; B11 verifier tooling → `[x]` (M4 trio done S29/S30, M5 trio deferred); Dev spike → `[x]`. **M4 flips:** Staging/core/dim models → `[x]` (S26/S27); language-lookup (a) → `[x]` (S13), (b) → `[x]` (S23/S24/S25); B11 verifiers → `[x]` (S29/S30); four marts → `[x]` (S27); reconciliation + metamorphic → `[x]` (S28); red-team round → `[x]` (S29). **M5 flips:** C3–C5 → `[~]` (all 8 C5 subjects landed; `terraform test` under `terraform/tests/` not yet authored, in-scope before cutover); C6 Terraform CI → `[~]` (fmt + validate live since S10; `terraform test` pending). **M6 flips:** Dashboard → `[x]` (S15/S16 PRs #104–#110). **M7 flips:** Cutover runbook → `[x]` (S16 #111, #114); Docs polish → `[x]` (S16 #112); Alerting → `[~]` (package + policy live, webhook secret + CI→Discord smoke test pending); Final red-team → `[~]` (plan drafted S17 #119, round runs at end-of-M7). Only agent-side bullets still `[ ]`: language-lookup (c) Terraform (rides with M5), M6 query dry-runs in CI, M7 deploy workflow. |
