@@ -136,6 +136,33 @@ jobs:
           uv run dbt run --empty --project-dir dbt --profiles-dir dbt
           --target dev
 
+  dashboard-query-dry-runs:
+    # PR-tier (B11 M6): dry-run every dashboard mart query against dev
+    # BigQuery. `bq query --dry_run` bills 0 bytes but validates the
+    # query against the real schema. Catches CURRENT_DATE() creep and
+    # column references broken by a mart schema change. See
+    # `scripts/check_dashboard_queries.py` header for the full rationale.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # for WIF OIDC token exchange
+    env:
+      OSP_DEV_PROJECT: oss-pulse-dev-2026
+      OSP_DEV_DATASET: osp_analytics_dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_CI_SA }}
+      - run: uv sync --locked
+      - name: dashboard query dry-runs
+        run: uv run python -m scripts.check_dashboard_queries
+
   dbt-build-dev:
     # Merge-tier: build + every data test. Fires on push to the
     # integration branch and (post-cutover) main. Also runnable via
