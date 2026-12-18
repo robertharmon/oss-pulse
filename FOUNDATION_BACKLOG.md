@@ -195,22 +195,25 @@ skeleton": all guardrails on, no content.
 - [x] **B10. ADR template** — `docs/adr/0000-template.md` for future ADRs.
   Done when: committed and referenced by ADR 0001.
 
-- [~] **B11. Verifier tooling and branch rules** — the machinery that makes
-  agent work trustworthy (ADR 0002 §3, §5). Includes:
-  - the red-proof check (new tests must fail against the base branch);
-  - the tests-untouched-after-red check;
-  - the failure-mode coverage script;
-  - the executable-docs runner;
-  - the `dbt build --empty` CI job;
-  - the docs ↔ code diff scripts (contract ↔ `schema.yml`; **access
-    matrix ↔ Terraform IAM deferred past v1 — see
-    `docs/roadmap.md` M5 B11 bullet**);
-  - subagent definitions in `.claude/agents/`;
-  - the lock hook;
-  - the `build/agentic` ruleset and CODEOWNERS.
+- [x] **B11. Verifier tooling and branch rules** — the machinery that
+  makes agent work trustworthy (ADR 0002 §3, §5). Includes:
+  - red-proof check (S10 #41, drilled 2026-12-03);
+  - no-mixed-commits check (S10 #39, drilled 2026-12-03);
+  - failure-mode coverage (S10 #40, drilled 2026-12-03);
+  - executable-docs runner (S10 #43, drilled 2026-12-03);
+  - workflow-policy check (S10 #38, drilled 2026-12-03);
+  - `full_refresh: false` scanner (S29 #185);
+  - contract ↔ `schema.yml` diff (S29 #187);
+  - `dbt build --empty` CI job (S30 #186);
+  - subagent definitions in `.claude/agents/` (S10 #46);
+  - the lock hook, widened for red-team S29 #188 (S10 #46);
+  - the `build/agentic` ruleset and CODEOWNERS (S04/S10).
 
-  Done when: each verifier rejects a deliberately planted bad input in a
-  drill PR.
+  **Access matrix ↔ Terraform diff** + retention / soft-delete / cleanup
+  / dev-dataset-expiration scanners **deferred past v1** per 2026-12-07
+  roadmap change log — CODEOWNERS + author-review covers drift at
+  solo-author scale. Author-side: drill PRs + required-check-list
+  additions for the three M4 verifiers remain (same pattern as M2 drills).
 
 ## Phase C — Cloud bootstrap
 
@@ -218,15 +221,23 @@ The one unavoidable manual action (create a GCP project + a bootstrap
 service account), then everything else is Terraform. By the end of this
 phase, the cloud account mirrors what the operating docs promise.
 
-- [ ] **C1. GCP projects created** *(author)* — dedicated Google account;
+- [~] **C1. GCP projects created** *(author)* — dedicated Google account;
   dev project `oss-pulse-dev-<yyyy>` and prod project `oss-pulse-<yyyy>`
   per DECISIONS.md §1; billing linked; budget alerts at $1 and $5. Done
-  when: both projects exist and billing alerts are live. Prod may wait
-  until cutover.
+  when: both projects exist and billing alerts are live.
+  - **Dev done (S09):** `oss-pulse-dev-2026` live, billing linked, budget
+    + alerts configured.
+  - **Prod:** waits for cutover per ADR 0002 — cost discipline keeps
+    prod at $0 until there's deployable code.
 
-- [ ] **C2. BigQuery scan quota** *(author)* — custom quota at 10 GB/day
+- [x] **C2. BigQuery scan quota** *(author)* — custom quota at 10 GB/day
   per project per DECISIONS.md §1. Done when: a deliberate 11 GB `SELECT`
   is rejected.
+  - **Dev done:** 10 GB/day custom quota enforced; tripped multiple
+    times in practice (S27 four-marts quota incident, S29 merge-velocity
+    incident). Rejection shape: `Custom quota exceeded for
+    QueryUsagePerDay`.
+  - **Prod:** at cutover.
 
 - [x] **C3. Terraform remote state bucket** — GCS bucket for Terraform
   state, versioned, lifecycle-protected. The one bucket Terraform doesn't
@@ -246,31 +257,53 @@ phase, the cloud account mirrors what the operating docs promise.
   (Session 13, PR #88). First C5 subject (raw-events buckets) landed
   in PR #89 the same day._
 
-- [ ] **C5. Terraform-managed foundation** — GCS data bucket (empty),
+- [~] **C5. Terraform-managed foundation** — GCS data bucket (empty),
   BigQuery datasets (`osp_raw_dev`, `osp_staging_dev`, `osp_analytics_dev`,
   and the `_prod` versions), service accounts per access matrix, Secret
   Manager entries (placeholder values). Done when: `terraform apply`
   succeeds end-to-end from a clean clone.
+  - **Dev:** all 8 C5 subjects landed across S13-S15 + S14 BQ tables.
+    `terraform/` declares buckets, datasets, 14 SAs, IAM + WIF, Cloud Run
+    jobs, Scheduler jobs, Artifact Registry + cleanup policy, killswitch,
+    alerting policy. ADR 0008 executed dev-side S19.
+  - **Prod apply:** at cutover (ADR 0002 §4).
 
-- [ ] **C6. Terraform CI** — `.github/workflows/terraform.yml` runs
+- [~] **C6. Terraform CI** — `.github/workflows/terraform.yml` runs
   `terraform plan` on PRs and `terraform apply` on merge to main. Done when:
   a trivial Terraform change opens as a PR, shows the plan in the PR, and
   applies on merge.
+  - **Dev CI:** `terraform fmt` + `terraform validate` live in `ci.yml`
+    since S10. `plan` / `apply` against prod need prod to exist, so they
+    first run at cutover through `prod-plan` / `prod-apply` Environments.
+    `terraform test` under `terraform/tests/` not yet authored
+    (in-scope before cutover; low risk at solo-author scale).
 
-- [ ] **C7. Secrets wired** — real values populated in Secret Manager
+- [~] **C7. Secrets wired** — real values populated in Secret Manager
   (Discord webhook URL at minimum); GitHub Actions secrets configured to
   authenticate CI to GCP (preferring Workload Identity Federation over
   long-lived keys). Done when: a CI job can read a secret end-to-end.
+  - **WIF to dev BQ:** live since S09 (`GCP_DEV_WIF_PROVIDER` +
+    `GCP_DEV_CI_SA`), exercised by `dbt-pr-check` and `dbt-build-dev`.
+  - **Secret shells in Terraform:** declared (`osp_github_token`,
+    `osp_discord_webhook`, `osp_dashboard_key`) as empty.
+  - **Real values:** populated at cutover.
 
 - [ ] **C8. Alerting webhook end-to-end** — a dummy workflow failure posts
   to Discord. Done when: a planted failure in CI results in a Discord message
   within 1 minute.
+  - **Not done.** `alerting_router/` package + `terraform/alerting.tf`
+    declare the router; webhook secret value lands at cutover; CI →
+    Discord smoke test via `ci-alerts` runs then.
 
-- [~] **C9. Billing kill switch** *(author deploys; agent writes the
+- [x] **C9. Billing kill switch** *(author deploys; agent writes the
   function)* — budget → Pub/Sub → Cloud Run function that unlinks billing,
   on each project (DECISIONS §1). Done when: a simulated over-budget
   notification unlinks billing on the dev project, and re-linking restores
   it.
+  - **Dev done (S10):** code, tests, and deploy script in #42; author
+    deployed and ran the drill. Live before all subsequent dev BQ work.
+    `killswitch.tf` migrates the function to Terraform ownership.
+  - **Prod:** same code deploys to prod at cutover per the runbook.
 
 - [x] **C10. Dev build identity** *(author)* — the dev-only
   `osp-builder-dev` service account, created and granted per the access

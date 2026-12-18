@@ -57,21 +57,27 @@ Status markers:
   source fails to compile, same symptom as last PR's backfill-twin
   gap). Hooks get deleted when Terraform owns the schemas.
 
-## Docs cleanups
-
-- [ ] **`data_contract.md` §4.2 materialization bullet says `stg_events`
-  dedupe partitions by `(event_hour, event_id)`, but rule 3 of the
-  same section says "already kept for that day" and the shipped
-  `stg_events.sql` partitions by `(date(created_at), event_id)`.**
-  Surfaced in PR N's reviewer round (2026-12-16). The per-day scope is
-  the correct one (and the one the unit tests pin, including
-  `test_duplicate_cross_hour_same_day_deduped`); the materialization
-  paragraph is the stale text. Update §4.2's materialization bullet to
-  describe the per-day partition and the FM-09 reason it's practically
-  equivalent to per-hour, so a future reader doesn't get whiplash.
-  Docs-only fix.
-
 ## Code cleanups
+
+- [ ] **`dbt-build-dev` merge-tier scoping — state-selectors.** Every
+  merge to `build/agentic` fires a full `dbt build` at ~1.66 GiB. Session 29
+  saw six merges exhaust the daily 10 GiB BQ quota (S29 doc §6, Session 29
+  learning §2). The S27 CI tier split prevents PR-churn exhaustion but not
+  merge-velocity exhaustion. Scoping `dbt-build-dev` to `state:modified+`
+  (changed models + descendants) would cut per-merge cost ~5-10×. Needs
+  CI-side state artifact cache (e.g. upload `target/manifest.json` as an
+  artifact after each merge, pass as `--state` to subsequent runs).
+  Not a cutover blocker (prod won't see this velocity) but tightens
+  portfolio-build cadence.
+
+- [ ] **Extend contract-schema diff to §5.1 + §5.2 (`fct_events`,
+  `dim_*`).** PR #187's verifier compares markdown column tables in
+  §5.3–§5.6 against `dbt/models/marts/schema.yml`. §5.1 and §5.2 describe
+  columns as inline prose, not tables — the parser skips them. Two fix
+  options: (a) write a prose-parser pass, or (b) convert §5.1 / §5.2
+  column descriptions to markdown tables and let the existing parser
+  cover them. (b) is cheaper + keeps the contract shape consistent.
+  Non-urgent; CODEOWNERS review currently catches drift there.
 
 - [ ] **Pre-commit's mypy hook stashes unstaged changes, forcing commit
   gymnastics when a signature-widening touches both a non-test file and

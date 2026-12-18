@@ -152,8 +152,18 @@ Pulled from `DECISIONS.md` §9 — treat as muscle memory:
 
 ## Running the pipeline
 
-Not yet runnable — see Current phase. This section updates when the
-walking skeleton is in place.
+**Dashboard against fixtures** runs locally today (dashboard code
+complete S15-S16, roadmap M6):
+
+```bash
+uv sync
+uv run streamlit run dashboard/app.py
+```
+
+Opens at `http://localhost:8501`. Defaults to `OSP_DASHBOARD_MODE=mock`,
+reading fixture CSVs in `dashboard/fixtures/`. Full pipeline stays
+cloud-only (dev BQ for ingest + dbt integration tests; prod waits for
+cutover per ADR 0002 §4). More options in `README.md` §Running locally.
 
 ## Project memory
 
