@@ -1,6 +1,6 @@
 # Decision Log
 
-> **33 sessions**, most recent 2026-12-18. A session-indexed history of
+> **34 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -42,6 +42,7 @@
 | 31 | 2026-12-18 | [Documentation Audit; CI Path-Filter; Cross-Session Tracker Rule](Session31_20261218_documentation_audit.md) | Foundation & Governance |
 | 32 | 2026-12-18 | [BQ Protection Tail; Tracker-Rule Iteration; M6 Query Checks](Session32_20261218_bq_protection_tail.md) | Foundation & Governance / Analytics & Modeling |
 | 33 | 2026-12-18 | [Terraform Test Scaffolding And Coverage](Session33_20261218_terraform_test_scaffolding_and_coverage.md) | Infrastructure & Cloud / Foundation & Governance |
+| 34 | 2026-12-18 | [Terraform Test Coverage Cap](Session34_20261218_terraform_test_coverage_cap.md) | Infrastructure & Cloud |
 
 ---
 
@@ -602,6 +603,30 @@ state.
   process. Verifiers are additive — write them in month 2 of v1.1
   for team scale; running them now would catch nothing not already
   caught.
+
+- **S34** `terraform test coverage cap` — Extend S33's five test
+  files to cover every remaining `.tf` subject. Six PRs (#209-#214):
+  IAM (16/76), killswitch (5/10), alerting (8/18), Cloud Run jobs
+  (7/24), secrets (3/6), service accounts (2/13). Running total
+  across S33+S34: **11 `.tftest.hcl` files, 72 runs, 224 asserts**
+  — every `.tf` file in the module has matching coverage, all
+  offline via `mock_provider`, under 10s end-to-end in CI. The
+  S33 recipe (§4 of that session doc) held: five of six PRs green
+  on first run; only IAM needed iteration (two-line fmt indent
+  fix on multi-line `toset(...)`). Deferred past this coverage
+  push: SA member-string follow-ups for iam/killswitch/
+  cloud_run_jobs — would need `command = apply` +
+  `override_resource` per-run to distinguish SAs by email; at
+  solo-author scale with CODEOWNERS + per-PR review the drift
+  surface is thin. Deferral named in M5 roadmap note and in each
+  affected file's header. Highest-signal catches: alerting's
+  log-based metric filter regex (scopes to just the three prod
+  jobs; widening would silently alert on unrelated errors),
+  secrets' single-region `user_managed` replication pin
+  (DECISIONS §2+§11 — `automatic` replication would multi-region
+  without `terraform validate` noticing), WIF `attribute_condition`
+  literal with `'1406578436'` (the fence between other GitHub
+  repos and oss-pulse's GCP).
 
 - **S33** `terraform test scaffolding and coverage` — Close the
   M5 `terraform test` gap: scaffold the mechanism, then extend
