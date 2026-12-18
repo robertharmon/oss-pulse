@@ -1,6 +1,6 @@
 # Decision Log
 
-> **29 sessions**, most recent 2026-12-17. A session-indexed history of
+> **30 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -38,6 +38,7 @@
 | 27 | 2026-12-17 | [M4 Analytical Layer Complete + CI Tier Split](Session27_20261216_m4_analytical_layer.md) | Analytics & Modeling / Foundation & Governance |
 | 28 | 2026-12-17 | [M4 Reconciliation + Metamorphic Tests; First Latent Bug Caught](Session28_20261217_m4_reconciliation_and_metamorphic.md) | Analytics & Modeling / Data Ingestion |
 | 29 | 2026-12-17 | [M4 Red-Team + B11 Verifiers; Second Quota Incident](Session29_20261217_m4_red_team_and_b11_verifiers.md) | Analytics & Modeling / Foundation & Governance |
+| 30 | 2026-12-18 | [dbt-build-empty Quota-Tail; B11 M4 Trio Complete](Session30_20261218_dbt_build_empty_quota_tail.md) | Analytics & Modeling |
 
 ---
 
@@ -1160,6 +1161,20 @@ decisions.
   churn but not against high-merge-velocity sessions. Not a
   cutover blocker; future mitigation would be state-selector
   scoping on `dbt-build-dev` (changed-models-plus-descendants).
+
+- **S30** `dbt-build-empty quota-tail` — Does the Session 29
+  parked PR merge clean on the next day's fresh BQ quota?
+  One PR (#186). Rebase onto current `build/agentic` (picks up
+  S29's four later PRs; fresh base.sha also guards against the
+  stale-base.sha red-proof false-positive seen on PR #189),
+  force-with-lease push, CI green on the first new run,
+  merged. **B11 M4 verifier trio now complete** —
+  `full-refresh-false` (S29 #185), `contract-schema-diff`
+  (S29 #187), `dbt-build-empty` (S30 #186) all live in CI.
+  Author-side drill PRs + required-check-list updates remain
+  before M4 can tag `m4-done`. Learning: quota-tail PRs are
+  first-class artifacts — park the correct code with a "waiting
+  for quota" status rather than re-deriving the fix next day.
 
 ## Subsystem: Orchestration & Observability
 
