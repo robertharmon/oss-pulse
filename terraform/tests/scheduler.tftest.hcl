@@ -4,6 +4,15 @@
 # locked specs (ADR 0003, ADR 0006, cost_model § 3 + § 8.1, access matrix
 # § 4.2, DECISIONS § 2) — not reality. A failing assert here means the
 # module's config drifted from the spec, not that the cloud did.
+#
+# Most run blocks use `command = plan`. Invariants 5 and 6 use
+# `command = apply` because they read values that cross a resource
+# dependency edge (scheduler job's `oauth_token.service_account_email`
+# depends on `google_service_account.osp_scheduler_prod.email`), which
+# stays unknown at plan time even with mocks. A mocked `apply` stays
+# offline — `mock_provider` short-circuits every API call — and
+# resolves those cross-resource values from the `mock_resource`
+# defaults we've pinned.
 
 # --- Inputs ---------------------------------------------------------------
 # Placeholder strings only. Real project IDs never land in tests.
@@ -163,13 +172,15 @@ run "scheduler_jobs_match_locked_cadences" {
 # single element) under the google v6 schema; `one()` unwraps the
 # element. Comparison is against a literal — not the symbolic
 # `google_service_account.osp_scheduler_prod.email` reference — because
-# under `mock_provider` the SA's computed `.email` is "known after
-# apply" and `unknown == unknown` trips Terraform's "Unknown condition
-# value" at plan time. The `mock_resource "google_service_account"`
-# block above pins the literal used here.
+# the scheduler job's `oauth_token.service_account_email` references
+# that SA through the dependency graph and plan-time mocks leave it
+# unknown. This run uses `command = apply` so the mocked apply
+# propagates the `mock_resource "google_service_account"` default
+# through to the scheduler job. Still offline — `mock_provider` fakes
+# every API call at apply time too.
 
 run "scheduler_jobs_oauth_as_osp_scheduler_prod" {
-  command = plan
+  command = apply
 
   assert {
     condition = (
@@ -203,7 +214,7 @@ run "scheduler_jobs_oauth_as_osp_scheduler_prod" {
 # across jobs doesn't silently grant invoke on the wrong one.
 
 run "scheduler_run_invoker_bindings_wired_correctly" {
-  command = plan
+  command = apply
 
   assert {
     condition     = google_cloud_run_v2_job_iam_member.scheduler_invokes_ingest.role == "roles/run.invoker"
