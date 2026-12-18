@@ -20,6 +20,7 @@ Spec:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -101,6 +102,81 @@ class AuditRow:
     error_message: str | None
 
 
+# Credential-shaped substrings that must never land in the audit row's
+# `error_message` column (data_contract.md §4.5 — "Never contains
+# credentials"). Order matters: PEM blocks and JSON `private_key` fields
+# are redacted field-value-preserving so surrounding context survives
+# for debugging; the rest replace the whole match.
+_REDACTION_TOKEN = "<REDACTED>"  # noqa: S105 - literal placeholder, not a secret
+_CREDENTIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # PEM private key blocks — DOTALL so a block spanning newlines matches
+    # as one span. Replaced whole-block, surrounding prose survives.
+    (
+        re.compile(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+            re.DOTALL,
+        ),
+        _REDACTION_TOKEN,
+    ),
+    # JSON `"private_key": "..."` field. Keep the field name so the
+    # redacted output is still identifiable as a service-account JSON.
+    (
+        re.compile(r'"private_key"\s*:\s*"[^"]*"'),
+        f'"private_key": "{_REDACTION_TOKEN}"',
+    ),
+    # Bearer tokens in HTTP auth headers surfaced in error strings.
+    (
+        re.compile(r"Bearer\s+[A-Za-z0-9._\-~+/=]{10,}"),
+        _REDACTION_TOKEN,
+    ),
+    # GCP OAuth access tokens.
+    (
+        re.compile(r"ya29\.[A-Za-z0-9_\-]+"),
+        _REDACTION_TOKEN,
+    ),
+    # Google API keys.
+    (
+        re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
+        _REDACTION_TOKEN,
+    ),
+    # URL query parameters that carry credentials. Preserve the key
+    # name so the redacted output still reads as a URL.
+    (
+        re.compile(
+            r"(?i)\b(access_token|token|password|secret|api[_-]?key)=[^&\s\"']+",
+        ),
+        rf"\1={_REDACTION_TOKEN}",
+    ),
+)
+
+# `error_message` column cap per data_contract.md §4.5 ("First 1,000
+# characters"). Truncate AFTER redaction so a credential straddling the
+# 1,000-char boundary can't leak through.
+_ERROR_MESSAGE_MAX_CHARS = 1000
+
+
+def _redact_credentials(s: str) -> str:
+    """Replace credential-shaped substrings in ``s`` with ``<REDACTED>``.
+
+    Idempotent — the token itself matches no pattern. Called on non-
+    ``None`` strings only; the caller gates on ``None``.
+    """
+    for pattern, replacement in _CREDENTIAL_PATTERNS:
+        s = pattern.sub(replacement, s)
+    return s
+
+
+def _sanitize_error_message(error_message: str | None) -> str | None:
+    """Prepare ``error_message`` for the audit row.
+
+    Redact credentials first, then truncate to 1,000 chars. ``None``
+    passes through unchanged.
+    """
+    if error_message is None:
+        return None
+    return _redact_credentials(error_message)[:_ERROR_MESSAGE_MAX_CHARS]
+
+
 def build_audit_row(
     result: IngestResult,
     *,
@@ -117,6 +193,10 @@ def build_audit_row(
     ``output_rows`` is the authoritative row count). ``http_status`` is
     the last response code ingest saw from GH Archive; ``attempt_number``
     is computed by ``compute_attempt_number`` from prior audit rows.
+
+    ``error_message`` is credential-redacted then capped at 1,000
+    characters per data_contract.md §4.5. Redaction runs first so a
+    credential straddling the 1,000-char cut can't leak through.
 
     Spec: data_contract.md §4.5 (column semantics).
     """
@@ -136,7 +216,7 @@ def build_audit_row(
         rows_loaded=rows_loaded,
         gcs_uri=result.gcs_uri,
         bq_load_job_id=bq_load_job_id,
-        error_message=result.error_message,
+        error_message=_sanitize_error_message(result.error_message),
     )
 
 

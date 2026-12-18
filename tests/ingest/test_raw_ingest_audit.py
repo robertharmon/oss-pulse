@@ -560,3 +560,182 @@ def test_log_outcome_record_carries_structured_extras(
     assert rec.outcome == "missing"  # type: ignore[attr-defined]
     assert rec.failure_mode == "FM-01"  # type: ignore[attr-defined]
     assert rec.ingest_run_id == _RUN_ID  # type: ignore[attr-defined]
+
+
+# -----------------------------------------------------------------------------
+# TestErrorMessageRedaction — data_contract.md §4.5
+#
+# §4.5 for raw_ingest_audit.error_message says:
+#   "First 1,000 characters. Never contains credentials."
+#
+# build_audit_row must therefore:
+#   1. Strip credential-shaped substrings (replace each with <REDACTED>).
+#   2. Truncate to the first 1,000 chars.
+#   3. Pass through None unchanged.
+#
+# Ordering: redact first, then truncate — otherwise a credential straddling
+# the 1,000-char boundary would be partly leaked by truncation alone.
+#
+# All credential strings in these tests are fake (prefix FAKE_/AIzaFAKE_ etc.)
+# so none of them can match a real secret.
+# -----------------------------------------------------------------------------
+
+
+class TestErrorMessageRedaction:
+    """Red tests for the new credential redactor on error_message (§4.5)."""
+
+    @staticmethod
+    def _result_with_error(error_message: str | None) -> IngestResult:
+        return _ingest_result(
+            outcome="failed",
+            failure_mode="FM-09",
+            bytes_downloaded=1_000,
+            lines_read=None,
+            parquet_rows=None,
+            gcs_uri=None,
+            error_message=error_message,
+        )
+
+    def _build(self, error_message: str | None) -> AuditRow:
+        return build_audit_row(
+            self._result_with_error(error_message),
+            attempt_number=1,
+        )
+
+    # ---- per-pattern redaction tests ----------------------------------------
+
+    def test_redacts_bearer_token(self) -> None:
+        fake_value = "FAKE_TOKEN_FOR_TEST_1234567890"
+        msg = f"upstream auth failed: Bearer {fake_value} rejected by server"
+        row = self._build(msg)
+        assert row.error_message is not None
+        assert fake_value not in row.error_message
+        assert "Bearer " not in row.error_message or "<REDACTED>" in row.error_message
+        assert "<REDACTED>" in row.error_message
+        # Non-credential context preserved.
+        assert "upstream auth failed" in row.error_message
+        assert "rejected by server" in row.error_message
+
+    def test_redacts_pem_private_key(self) -> None:
+        # Single-line placeholder so gitleaks:allow applies to the whole PEM.
+        pem = "-----BEGIN FAKE RSA PRIVATE KEY-----\nAAAAAAAA\nBBBBBBBB\nCCCCCCCC\n-----END FAKE RSA PRIVATE KEY-----"  # noqa: E501  # gitleaks:allow
+        msg = f"failed to sign request: key={pem} (rotate soon)"
+        row = self._build(msg)
+        assert row.error_message is not None
+        assert "AAAAAAAA" not in row.error_message
+        assert "BBBBBBBB" not in row.error_message
+        assert "BEGIN FAKE RSA PRIVATE KEY" not in row.error_message
+        assert "END FAKE RSA PRIVATE KEY" not in row.error_message
+        assert "<REDACTED>" in row.error_message
+        assert "failed to sign request" in row.error_message
+        assert "rotate soon" in row.error_message
+
+    def test_redacts_gcp_access_token(self) -> None:
+        fake_value = "ya29.FAKE_ACCESS_TOKEN_FOR_TEST"
+        msg = f"GCS upload rejected: token {fake_value} expired"
+        row = self._build(msg)
+        assert row.error_message is not None
+        assert fake_value not in row.error_message
+        assert "<REDACTED>" in row.error_message
+        assert "GCS upload rejected" in row.error_message
+        assert "expired" in row.error_message
+
+    def test_redacts_google_api_key(self) -> None:
+        fake_value = "AIzaFAKE0000000000000000000000000000000"
+        msg = f"API request to maps failed with key={fake_value} (403)"
+        row = self._build(msg)
+        assert row.error_message is not None
+        assert fake_value not in row.error_message
+        assert "<REDACTED>" in row.error_message
+        assert "API request to maps failed" in row.error_message
+        assert "403" in row.error_message
+
+    def test_redacts_access_token_url_param(self) -> None:
+        fake_value = "FAKE_URL_TOKEN_VALUE_abcdef"
+        msg = f"GET https://example.test/api?access_token={fake_value}&page=2 returned 401"  # noqa: E501
+        row = self._build(msg)
+        assert row.error_message is not None
+        assert fake_value not in row.error_message
+        assert "<REDACTED>" in row.error_message
+        # Non-credential context preserved.
+        assert "example.test/api" in row.error_message
+        assert "returned 401" in row.error_message
+        assert "page=2" in row.error_message
+
+    def test_redacts_private_key_json_field(self) -> None:
+        fake_body = "FAKE_PRIVATE_KEY_PEM_BODY_abcdef"
+        msg = (
+            'service account load failed: {"client_email": "svc@proj.iam",'
+            f' "private_key": "{fake_body}"}} parse ok'
+        )
+        row = self._build(msg)
+        assert row.error_message is not None
+        assert fake_body not in row.error_message
+        assert "<REDACTED>" in row.error_message
+        # Field name preserved so the error remains useful.
+        assert "private_key" in row.error_message
+        assert "service account load failed" in row.error_message
+        assert "svc@proj.iam" in row.error_message
+
+    # ---- truncation --------------------------------------------------------
+
+    def test_truncates_at_1000_chars(self) -> None:
+        """§4.5: error_message holds 'first 1,000 characters'."""
+        # 2000-char message of a-z repeating, no credential patterns.
+        noise = "abcdefghij" * 200  # 2000 chars
+        assert len(noise) == 2000
+        row = self._build(noise)
+        assert row.error_message is not None
+        assert len(row.error_message) == 1000
+        assert row.error_message == noise[:1000]
+
+    # ---- redact-then-truncate ordering ------------------------------------
+
+    def test_redact_then_truncate_order(self) -> None:
+        """A PEM block straddling the 1000-char boundary must not leak."""
+        prefix = "x" * 950  # 950 chars of noise
+        pem_begin = "-----BEGIN FAKE RSA PRIVATE KEY-----\n"  # gitleaks:allow
+        pem_end = "-----END FAKE RSA PRIVATE KEY-----"  # gitleaks:allow
+        pem = pem_begin + ("SECRETLINE\n" * 40) + pem_end  # ~440 chars inside PEM
+        # Raw length is well over 1000; PEM body sits across the boundary.
+        msg = prefix + pem
+        assert len(msg) > 1000
+        row = self._build(msg)
+        assert row.error_message is not None
+        # Must not contain any part of the private key body.
+        assert "SECRETLINE" not in row.error_message
+        assert "BEGIN FAKE RSA PRIVATE KEY" not in row.error_message
+        assert "END FAKE RSA PRIVATE KEY" not in row.error_message
+        assert "<REDACTED>" in row.error_message
+        # After redaction the whole thing fits well under 1000 chars.
+        assert len(row.error_message) <= 1000
+
+    # ---- idempotence -------------------------------------------------------
+
+    def test_idempotent_redaction(self) -> None:
+        """redact(redact(x)) == redact(x). Uses the module-level helper.
+
+        Resolve the function via ``getattr`` so a missing helper surfaces as
+        an ``assert`` failure (red-proof CI accepts F-shape only, not an
+        import-time E-shape).
+        """
+        from osp_ingest import raw_ingest_audit
+
+        redact = getattr(raw_ingest_audit, "_redact_credentials", None)
+        assert redact is not None, (
+            "_redact_credentials must exist on osp_ingest.raw_ingest_audit"
+        )
+
+        samples = [
+            "Bearer FAKE_TOKEN_FOR_TEST_1234567890 denied",
+            "token ya29.FAKE_ACCESS_TOKEN_FOR_TEST expired",
+            "key=AIzaFAKE0000000000000000000000000000000 bad",
+            "url?access_token=FAKE_URL_TOKEN_VALUE_abcdef end",
+            '{"private_key": "FAKE_PRIVATE_KEY_PEM_BODY_abcdef"}',
+            "-----BEGIN FAKE RSA PRIVATE KEY-----\nAAAA\n-----END FAKE RSA PRIVATE KEY-----",  # noqa: E501  # gitleaks:allow
+            "no secrets here, just prose",
+        ]
+        for sample in samples:
+            once = redact(sample)
+            twice = redact(once)
+            assert once == twice, f"not idempotent for: {sample!r}"
