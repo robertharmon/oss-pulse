@@ -41,6 +41,18 @@ mock_provider "google" {
       project_id = "oss-pulse-prod-test"
     }
   }
+
+  # Pin the Scheduler SA's computed `.email` so Invariants 5 and 6 can
+  # compare against a literal. Without this, both sides of the `==`
+  # resolve to "known after apply" under `mock_provider` and Terraform
+  # bails with "Unknown condition value" at plan time. Scoped to this
+  # file; shape matches what the real SA's email would be (SA ID + prod
+  # project ID).
+  mock_resource "google_service_account" {
+    defaults = {
+      email = "osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
+    }
+  }
 }
 
 # --- Invariant 1: every scheduler job has retry_count = 0 -----------------
@@ -147,10 +159,14 @@ run "scheduler_jobs_match_locked_cadences" {
 # --- Invariant 5: OAuth SA is osp-scheduler-prod on every job -------------
 # Access matrix § 4.2 — the Scheduler SA (`osp-scheduler-prod`) is the
 # only identity allowed to mint OAuth tokens that invoke the run-jobs.
-# `http_target` and `oauth_token` are block-shaped under the google v6
-# schema; `one()` unwraps whether they resolve to list or set. Compared
-# to the SA's `.email` directly so the test stays symbolic — no real
-# email ever lands in the file.
+# `http_target` and `oauth_token` are block-shaped (list-of-object,
+# single element) under the google v6 schema; `one()` unwraps the
+# element. Comparison is against a literal — not the symbolic
+# `google_service_account.osp_scheduler_prod.email` reference — because
+# under `mock_provider` the SA's computed `.email` is "known after
+# apply" and `unknown == unknown` trips Terraform's "Unknown condition
+# value" at plan time. The `mock_resource "google_service_account"`
+# block above pins the literal used here.
 
 run "scheduler_jobs_oauth_as_osp_scheduler_prod" {
   command = plan
@@ -158,7 +174,7 @@ run "scheduler_jobs_oauth_as_osp_scheduler_prod" {
   assert {
     condition = (
       one(one(google_cloud_scheduler_job.osp_ingest_hourly.http_target).oauth_token).service_account_email
-      == google_service_account.osp_scheduler_prod.email
+      == "osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     )
     error_message = "osp_ingest_hourly OAuth SA must be osp-scheduler-prod — access matrix § 4.2."
   }
@@ -166,7 +182,7 @@ run "scheduler_jobs_oauth_as_osp_scheduler_prod" {
   assert {
     condition = (
       one(one(google_cloud_scheduler_job.osp_dbt_daily.http_target).oauth_token).service_account_email
-      == google_service_account.osp_scheduler_prod.email
+      == "osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     )
     error_message = "osp_dbt_daily OAuth SA must be osp-scheduler-prod — access matrix § 4.2."
   }
@@ -174,7 +190,7 @@ run "scheduler_jobs_oauth_as_osp_scheduler_prod" {
   assert {
     condition = (
       one(one(google_cloud_scheduler_job.osp_language_weekly.http_target).oauth_token).service_account_email
-      == google_service_account.osp_scheduler_prod.email
+      == "osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     )
     error_message = "osp_language_weekly OAuth SA must be osp-scheduler-prod — access matrix § 4.2."
   }
@@ -207,7 +223,7 @@ run "scheduler_run_invoker_bindings_wired_correctly" {
   assert {
     condition = (
       google_cloud_run_v2_job_iam_member.scheduler_invokes_ingest.member
-      == "serviceAccount:${google_service_account.osp_scheduler_prod.email}"
+      == "serviceAccount:osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     )
     error_message = "scheduler_invokes_ingest.member must be the osp-scheduler-prod SA — access matrix § 4.2."
   }
@@ -215,7 +231,7 @@ run "scheduler_run_invoker_bindings_wired_correctly" {
   assert {
     condition = (
       google_cloud_run_v2_job_iam_member.scheduler_invokes_dbt.member
-      == "serviceAccount:${google_service_account.osp_scheduler_prod.email}"
+      == "serviceAccount:osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     )
     error_message = "scheduler_invokes_dbt.member must be the osp-scheduler-prod SA — access matrix § 4.2."
   }
@@ -223,7 +239,7 @@ run "scheduler_run_invoker_bindings_wired_correctly" {
   assert {
     condition = (
       google_cloud_run_v2_job_iam_member.scheduler_invokes_language.member
-      == "serviceAccount:${google_service_account.osp_scheduler_prod.email}"
+      == "serviceAccount:osp-scheduler-prod@oss-pulse-prod-test.iam.gserviceaccount.com"
     )
     error_message = "scheduler_invokes_language.member must be the osp-scheduler-prod SA — access matrix § 4.2."
   }
