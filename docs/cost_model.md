@@ -452,10 +452,15 @@ below; the follow-up PRs apply them to those docs.
 - Physical vs logical bytes for one day of raw, including time-travel and
   fail-safe bytes (`INFORMATION_SCHEMA.TABLE_STORAGE`), to choose the
   storage billing model.
-- What `dbt build --empty` bills per model (whether the 10 MB minimum
-  applies to zero-row queries). **Partial 2026-12-03, see §2.1.**
-  Scalar-only models (e.g. `hello_world`) bill 0; the 10 MB-minimum
-  question needs a model with a real `FROM`, which waits for M3.
+- ~~What `dbt build --empty` bills per model (whether the 10 MB minimum
+  applies to zero-row queries).~~ **Done 2026-12-18** (S29/S30): the
+  10 MiB per-query floor DOES apply to `LIMIT 0` empty-model queries.
+  For the full M4 DAG (9 models + hooks + 115 data tests + 60 unit
+  tests + seeds = 190 operations), `dbt build --empty` bills
+  ~190 × 10 MiB ≈ 1.9 GiB per run — effectively as expensive as the
+  merge-tier full build. The PR-tier CI job scopes to `dbt run --empty`
+  instead (models only, ~11 operations, ~90 MiB per run); see
+  `.github/workflows/ci-dbt.yml` `dbt-build-empty` job comment.
 - Bytes billed when staging reads `JSON_VALUE(payload, '$.action')` from the `payload` STRING
   column: is the whole column billed? Read `total_bytes_billed` from the
   finished job, not a dry run; a dry run reports the whole column as an
@@ -502,3 +507,4 @@ if:
 | 2026-12-04 | §2.2 added: local ingest runtime and memory for one hour (`2026-12-04-21`). 130 MiB peak, 2.3–2.5 s wall; GE is 44% of total. Partial satisfaction of §9 item 5; Cloud Run number waits for the cutover. |
 | 2026-12-07 | Applied [ADR 0006](adr/0006-language-lookup.md): §3 Scheduler row updated to 3 of 3 (adds the weekly language-lookup job); §4.3 adds a ~2 GB/month row for the lookup's weekly `SELECT DISTINCT` + `CREATE OR REPLACE`, and totals re-sum (~100 GB Nov, ~157 GB Oct-high, still well under the 1 TiB free tier); §6 Cloud Run row widens to include the lookup's ~4 runs/month; §6 Artifact Registry row names a third image, raising the expected overage to $0.02–0.20/month; §6 Secret Manager row makes the GitHub token concrete. |
 | 2026-12-07 | Applied [ADR 0007](adr/0007-discord-alerts.md): §6 Secret Manager row's "Slack webhook record" → "Discord webhook record". No cost change (both are free, same 2-of-6 versions count). The M7 transformer function will add one more Cloud Run image to Artifact Registry and a trivial amount to Cloud Run invocations — both land with its own PR; change log entry here when it does. |
+| 2026-12-18 | §9 item 2 marked **done** after S29/S30's full-DAG `dbt build --empty` measurement: the 10 MiB per-query floor DOES apply to `LIMIT 0` queries, so a full build of the current DAG (190 operations) bills ~1.9 GiB per run — comparable to the merge-tier full build. The CI PR-tier job (S30 PR #186) was rescoped from `dbt build --empty` to `dbt run --empty` (~11 operations, ~90 MiB) because unit + data tests already run in `dbt-pr-check` and `dbt-build-dev` respectively. |
