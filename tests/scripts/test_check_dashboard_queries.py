@@ -60,9 +60,11 @@ KNOWN_MARTS_EXPECTED = {
 SNAPSHOT_MARTS_EXPECTED = {
     "mart_trending_repos",
     "mart_contributor_concentration",
+}
+NON_SNAPSHOT_MARTS_EXPECTED = {
+    "mart_language_share",
     "mart_time_of_day_activity",
 }
-NON_SNAPSHOT_MARTS_EXPECTED = {"mart_language_share"}
 
 
 def test_build_queries_returns_all_known_marts() -> None:
@@ -82,12 +84,18 @@ def test_build_queries_snapshot_marts_have_fixed_as_of_date_literal() -> None:
         )
 
 
-def test_build_queries_non_snapshot_mart_has_no_where_clause() -> None:
-    """Pin: ``mart_language_share`` is non-snapshot - plain ``SELECT *``,
-    no ``WHERE`` filter."""
+def test_build_queries_non_snapshot_marts_have_no_where_clause() -> None:
+    """Pin: non-snapshot marts (``mart_language_share``,
+    ``mart_time_of_day_activity``) are plain ``SELECT *`` with no
+    ``WHERE`` filter. ``mart_time_of_day_activity`` has no
+    ``as_of_date`` column (contract §5.6: 30-day trailing window
+    anchored at build-time via the ``mart_as_of_date`` dbt var)."""
     result = _call(scanner.build_queries, "proj", "ds")
-    sql = result["mart_language_share"]
-    assert "WHERE" not in sql.upper(), f"unexpected WHERE in: {sql!r}"
+    for mart in NON_SNAPSHOT_MARTS_EXPECTED:
+        sql = result[mart]
+        assert "WHERE" not in sql.upper(), (
+            f"{mart} unexpectedly has a WHERE clause: {sql!r}"
+        )
 
 
 def test_build_queries_quotes_fully_qualified_table() -> None:
