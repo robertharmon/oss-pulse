@@ -1,6 +1,6 @@
 # Decision Log
 
-> **32 sessions**, most recent 2026-12-18. A session-indexed history of
+> **33 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -41,6 +41,7 @@
 | 30 | 2026-12-18 | [dbt-build-empty Quota-Tail; B11 M4 Trio Complete](Session30_20261218_dbt_build_empty_quota_tail.md) | Analytics & Modeling |
 | 31 | 2026-12-18 | [Documentation Audit; CI Path-Filter; Cross-Session Tracker Rule](Session31_20261218_documentation_audit.md) | Foundation & Governance |
 | 32 | 2026-12-18 | [BQ Protection Tail; Tracker-Rule Iteration; M6 Query Checks](Session32_20261218_bq_protection_tail.md) | Foundation & Governance / Analytics & Modeling |
+| 33 | 2026-12-18 | [Terraform Test Scaffolding And Coverage](Session33_20261218_terraform_test_scaffolding_and_coverage.md) | Infrastructure & Cloud / Foundation & Governance |
 
 ---
 
@@ -335,6 +336,22 @@ CLAUDE.md, ADRs, session docs.
   exercise of the new rule — every tracker got its update in
   the same session as the doc.
 
+- **S33** `terraform test scaffolding + latent S32 bug` —
+  Session also surfaced and fixed a latent bug in S32 PR #200's
+  dbt state-selector wiring: `--state dbt-state` in both
+  `dbt-pr-check` and `dbt-build-dev` was being resolved by
+  dbt-core relative to `--project-dir dbt` (not CWD), so dbt
+  looked at `dbt/dbt-state/` where nothing exists, silently
+  dropped the state reference and errored with "Got a state
+  selector method, but no comparison manifest." Latent because
+  every prior run hit the fallback branch (cold cache). Fix:
+  pin to `$GITHUB_WORKSPACE/dbt-state` in both jobs. Lesson:
+  bugs behind fallback paths lurk until the happy path finally
+  fires — first real cache hit on an unrelated PR exposed it
+  immediately. Plus memory note: author has no local terraform
+  CLI by design, so all terraform goes through CI or Cloud
+  Shell; no more "run `terraform test` locally" in PR handoffs.
+
 ## Subsystem: Infrastructure & Cloud
 
 Terraform, GCP resources, networking, IAM, Secret Manager, remote
@@ -585,6 +602,36 @@ state.
   process. Verifiers are additive — write them in month 2 of v1.1
   for team scale; running them now would catch nothing not already
   caught.
+
+- **S33** `terraform test scaffolding and coverage` — Close the
+  M5 `terraform test` gap: scaffold the mechanism, then extend
+  coverage subject by subject. Five PRs (#203–#207) landed
+  **31 runs / 77 asserts** across five `*.tftest.hcl` files, all
+  offline via `mock_provider` (no credentials, no cloud, zero
+  cost). **#203** scaffolding: `basic.tftest.hcl` (buckets +
+  datasets, 5/12) + new `terraform-test` CI job + roadmap M5
+  flips (C3-C5 + C6). **#204** scheduler (6/24) — retry_count,
+  time zone, paused, cadences, OAuth SA, run.invoker bindings.
+  Three rounds of iteration taught the mock_provider recipe:
+  `command = plan` + light mock works for user-set attrs with no
+  cross-resource deps; `command = apply` + `mock_resource`
+  pinning every validated attribute (`.email` AND `.name`) needed
+  when asserts cross the dependency graph. **#205** raw tables
+  (7/17) — partition expiration, clustering, deletion_protection
+  split, labels. **#206** Artifact Registry (7/30) — repo IDs
+  match gcloud defaults, DOCKER format, cleanup policy enforces
+  not dry-runs, KEEP(2) + DELETE(any) exactly, by-id filter
+  pattern instead of index-based access. **#207** WIF (6/12) —
+  the security-critical `attribute_condition` deep-equals the
+  literal with `'1406578436'`, `tomap()` for `attribute_mapping`.
+  Remaining subjects for follow-ups: iam, cloud_run_jobs,
+  secrets, alerting, killswitch, service_accounts. Codified
+  recipe in session doc §4; Robert's no-terraform-locally
+  preference captured in memory. **Incidental:** fixed a latent
+  S32 PR #200 bug — `--state` in `ci-dbt.yml` now
+  `$GITHUB_WORKSPACE/dbt-state` (absolute path), matching the
+  cache restore location that dbt-core doesn't resolve relative
+  to `--project-dir`.
 
 ## Subsystem: Data Ingestion
 
