@@ -337,9 +337,12 @@ approvals.
   graceful fallback shows "data unavailable" instead of a stack trace
   (PR #110); Streamlit `AppTest` tests against fixtures under
   `tests/dashboard/`.
-- [ ] **Query checks.** Every dashboard query dry-runs against dev
-  BigQuery in CI, and none uses `CURRENT_DATE()`. Not yet wired into
-  CI. In-scope before cutover.
+- [x] **Query checks.** `scripts/check_dashboard_queries.py` builds
+  each of the 4 mart queries using `data.py`'s source-of-truth split
+  (2 snapshot / 2 non-snapshot), runs each through `bq query
+  --dry_run` (0 bytes billed), and regex-checks no `CURRENT_DATE` in
+  any assembled SQL (cost_model §4.4). Wired into `ci-dbt.yml` as
+  `dashboard-query-dry-runs` on every PR. S32 2026-12-18.
 
 **Needs the author:** nothing until the cutover, when the Streamlit app
 and its key are created.
