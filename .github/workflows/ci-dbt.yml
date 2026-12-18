@@ -52,6 +52,13 @@ env:
 jobs:
   dbt-pr-check:
     # PR-tier: compile + unit tests. Data tests deferred to merge.
+    #
+    # Unit tests scoped via `state:modified+` against the baseline
+    # manifest cached from the last successful merge-tier build on the
+    # PR's base branch. Cuts typical unit-test cost from ~600 MiB
+    # (60 tests x 10 MiB floor) to ~50-100 MiB on most PRs. Falls back
+    # to full scope when no baseline manifest is available (first run
+    # after this PR lands, or cache evicted after 7 days of no access).
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
@@ -71,15 +78,30 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEV_CI_SA }}
+      - name: Restore baseline manifest from base branch
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: dbt-state/
+          key: dbt-manifest-${{ github.event.pull_request.base.ref }}-
+          restore-keys: |
+            dbt-manifest-${{ github.event.pull_request.base.ref }}-
       - run: uv sync --locked
       - name: dbt deps
         run: uv run dbt deps --project-dir dbt
       - name: dbt parse (compile, no BQ scans)
         run: uv run dbt parse --project-dir dbt --profiles-dir dbt --target dev
-      - name: dbt unit tests (no data tests)
-        run: >-
-          uv run dbt test --project-dir dbt --profiles-dir dbt --target dev
-          --select resource_type:unit_test
+      - name: dbt unit tests (state-scoped)
+        run: |
+          if [ -f dbt-state/manifest.json ]; then
+            echo "::notice::State-scoped unit tests against cached baseline manifest."
+            uv run dbt test --project-dir dbt --profiles-dir dbt --target dev \
+              --select "state:modified+,resource_type:unit_test" \
+              --state dbt-state
+          else
+            echo "::notice::No baseline manifest; falling back to full unit-test scope."
+            uv run dbt test --project-dir dbt --profiles-dir dbt --target dev \
+              --select resource_type:unit_test
+          fi
 
   dbt-build-empty:
     # PR-tier (B11 M4): `dbt run --empty` compiles every model and
@@ -115,9 +137,17 @@ jobs:
           --target dev
 
   dbt-build-dev:
-    # Merge-tier: full build + every data test. Fires on push to the
+    # Merge-tier: build + every data test. Fires on push to the
     # integration branch and (post-cutover) main. Also runnable via
     # workflow_dispatch for a pre-merge full check when needed.
+    #
+    # Scoped via `state:modified+` against the previous successful
+    # run's manifest. Cuts typical merge cost from ~1.66 GiB (full
+    # DAG, 190 operations) to ~100-300 MiB on most PRs where only a
+    # few models change. Falls back to full build when no baseline
+    # manifest is available (first run after this PR lands, or cache
+    # evicted after 7 days of no access). The manifest from this run
+    # is cached on success for the next run's baseline.
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     permissions:
@@ -137,8 +167,35 @@ jobs:
         with:
           workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEV_CI_SA }}
+      - name: Restore previous manifest
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: dbt-state/
+          key: dbt-manifest-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            dbt-manifest-${{ github.ref_name }}-
       - run: uv sync --locked
       - name: dbt deps
         run: uv run dbt deps --project-dir dbt
-      - name: dbt build (full)
-        run: uv run dbt build --project-dir dbt --profiles-dir dbt --target dev
+      - name: dbt build (state-scoped)
+        run: |
+          if [ -f dbt-state/manifest.json ]; then
+            echo "::notice::State-scoped build against cached baseline manifest."
+            uv run dbt build --project-dir dbt --profiles-dir dbt --target dev \
+              --select "state:modified+" --state dbt-state
+          else
+            echo "::notice::No baseline manifest; falling back to full build."
+            uv run dbt build --project-dir dbt --profiles-dir dbt --target dev
+          fi
+      - name: Stage current manifest as next baseline
+        if: success()
+        run: |
+          rm -rf dbt-state
+          mkdir -p dbt-state
+          cp dbt/target/manifest.json dbt-state/manifest.json
+      - name: Save current manifest for next run
+        if: success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: dbt-state/
+          key: dbt-manifest-${{ github.ref_name }}-${{ github.sha }}
