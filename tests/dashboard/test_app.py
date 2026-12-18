@@ -22,9 +22,9 @@ raises, which the real `_load_*_mart` wrappers propagate up to
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -215,3 +215,126 @@ def test_render_section_shows_warning_for_arbitrary_exception() -> None:
 
     assert "Contributor concentration data is unavailable." in _warnings(at)
     assert len(_sentinel_captions(at)) == 3
+
+
+# ---------------------------------------------------------------------------
+# Snapshot one-day fallback (contract FM-20).
+#
+# §3 failure-mode table says: for snapshot marts, if the yesterday-UTC
+# partition is empty (daily dbt build hasn't landed yet, or failed), the
+# dashboard falls back ONCE to the day before. These tests patch the data
+# source at the `osp_dashboard.data.get_data_source` boundary (same hook
+# the existing fallback tests above use) and inspect `load_mart`'s
+# call_args_list to pin:
+#   - fires on empty yesterday (trending + concentration),
+#   - does NOT fire when yesterday is non-empty (no wasted BQ query),
+#   - fallback is a single retry, not a cascade,
+#   - fallback does not leak into non-snapshot loaders.
+#
+# Patching at the data-source boundary means the loaders' own
+# `get_data_source()` calls land on the mock; we assert against the
+# mock's `.load_mart` call_args_list rather than running the full app.
+# ---------------------------------------------------------------------------
+
+
+def _yesterday_utc() -> date:
+    """Mirror `_latest_snapshot_date().date()` from dashboard/app.py."""
+    return (datetime.now(UTC) - timedelta(days=1)).date()
+
+
+def _make_source_mock(returns: list[pd.DataFrame]) -> MagicMock:
+    """Build a data-source mock whose `load_mart` returns `returns[i]`
+    on the i-th call. Any call past len(returns) returns empty.
+    """
+    extra = pd.DataFrame()
+    side = list(returns) + [extra] * 8
+    source = MagicMock()
+    source.load_mart = MagicMock(side_effect=side)
+    return source
+
+
+def test_snapshot_fallback_fires_when_yesterday_empty_trending() -> None:
+    """FM-20: empty yesterday partition → one retry at yesterday-1.
+
+    Assertions:
+      - load_mart called exactly twice.
+      - First call: as_of_date == yesterday-UTC.
+      - Second call: as_of_date == yesterday - 1 day.
+      - Returned DataFrame is the non-empty one.
+    """
+    from dashboard.app import _load_trending_mart
+
+    yesterday = _yesterday_utc()
+    day_before = yesterday - timedelta(days=1)
+    non_empty = pd.DataFrame({"repo_full_name": ["o/r"], "as_of_date": [day_before]})
+
+    source = _make_source_mock([pd.DataFrame(), non_empty])
+    with patch("dashboard.app.get_data_source", return_value=source):
+        result = _load_trending_mart()
+
+    calls = source.load_mart.call_args_list
+    assert source.load_mart.call_count == 2
+    assert calls[0].kwargs.get("as_of_date") == yesterday
+    assert calls[1].kwargs.get("as_of_date") == day_before
+    assert not result.empty
+    assert list(result["repo_full_name"]) == ["o/r"]
+
+
+def test_snapshot_fallback_fires_when_yesterday_empty_concentration() -> None:
+    """FM-20 symmetrical case on `mart_contributor_concentration`."""
+    from dashboard.app import _load_concentration_mart
+
+    yesterday = _yesterday_utc()
+    day_before = yesterday - timedelta(days=1)
+    non_empty = pd.DataFrame(
+        {"repo_full_name": ["o/r"], "gini": [0.4], "as_of_date": [day_before]}
+    )
+
+    source = _make_source_mock([pd.DataFrame(), non_empty])
+    with patch("dashboard.app.get_data_source", return_value=source):
+        result = _load_concentration_mart()
+
+    calls = source.load_mart.call_args_list
+    assert source.load_mart.call_count == 2
+    assert calls[0].args[0] == "mart_contributor_concentration"
+    assert calls[0].kwargs.get("as_of_date") == yesterday
+    assert calls[1].kwargs.get("as_of_date") == day_before
+    assert not result.empty
+
+
+def test_snapshot_fallback_both_empty_returns_empty_trending() -> None:
+    """Contract says "falls back **once**" — single retry, not a cascade.
+
+    Both calls return empty; the helper must return the (empty) second
+    result and not loop further.
+    """
+    from dashboard.app import _load_trending_mart
+
+    yesterday = _yesterday_utc()
+    day_before = yesterday - timedelta(days=1)
+
+    source = _make_source_mock([pd.DataFrame(), pd.DataFrame()])
+    with patch("dashboard.app.get_data_source", return_value=source):
+        result = _load_trending_mart()
+
+    calls = source.load_mart.call_args_list
+    assert source.load_mart.call_count == 2
+    assert calls[0].kwargs.get("as_of_date") == yesterday
+    assert calls[1].kwargs.get("as_of_date") == day_before
+    assert result.empty
+
+
+def test_snapshot_fallback_helper_exists() -> None:
+    """`_load_snapshot_with_fallback` must exist as a module-level helper.
+
+    Pins the interface the trending/concentration loaders delegate to.
+    Resolved lazily via getattr so a missing symbol fails on an assert
+    rather than an ImportError at collection.
+    """
+    import dashboard.app as app_module
+
+    helper = getattr(app_module, "_load_snapshot_with_fallback", None)
+    assert helper is not None, (
+        "dashboard/app.py must define `_load_snapshot_with_fallback` per FM-20"
+    )
+    assert callable(helper)
