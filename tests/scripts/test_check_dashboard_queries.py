@@ -175,10 +175,12 @@ def test_check_no_current_date_message_names_offending_mart() -> None:
 def _red_dry_run() -> None:
     """Call the real (unpatched) ``dry_run_queries`` so the stub's
     ``NotImplementedError`` propagates and makes the test red. After
-    implementation lands, an empty-dict call returns ``[]`` with no
-    BQ Client needed, and the test moves on to the mock-based assertions.
+    implementation lands, the ``bigquery.Client`` constructor is
+    patched here so the no-op empty-dict call doesn't reach real BQ
+    (the impl may build a Client even for an empty queries dict).
     """
-    _call(scanner.dry_run_queries, "proj", {})
+    with patch("scripts.check_dashboard_queries.bigquery.Client", create=True):
+        _call(scanner.dry_run_queries, "proj", {})
 
 
 def test_dry_run_calls_bigquery_with_dry_run_true_per_mart() -> None:
@@ -188,7 +190,7 @@ def test_dry_run_calls_bigquery_with_dry_run_true_per_mart() -> None:
     with patch(
         "scripts.check_dashboard_queries.bigquery.Client", create=True
     ) as mock_client_cls:
-        client = mock_client_cls.return_value
+        client = mock_client_cls.return_value.__enter__.return_value
         queries = {"mart_a": "SELECT 1", "mart_b": "SELECT 2"}
         result = scanner.dry_run_queries("proj", queries)
     assert result == []
@@ -221,7 +223,7 @@ def test_dry_run_flags_bad_request_with_mart_and_error_text() -> None:
     with patch(
         "scripts.check_dashboard_queries.bigquery.Client", create=True
     ) as mock_client_cls:
-        client = mock_client_cls.return_value
+        client = mock_client_cls.return_value.__enter__.return_value
 
         def _query(sql: str, **kwargs: Any) -> MagicMock:
             if "mart_bad" in sql:
