@@ -390,10 +390,19 @@ and its key are created.
   (S16 PR #112); `architecture.md` §4 trace already updated with S27
   real numbers. Second pass against the real pipeline numbers happens
   at cutover.
-- [~] **Final red-team round** across the whole pipeline. Plan drafted
-  (`docs/final_red_team_plan.md`, S17 PR #119): ~14 attempts across
-  six inter-stage boundaries. Round itself runs at end-of-M7, after
-  deploy workflow + alerting wiring complete.
+- [x] **Final red-team round** across the whole pipeline. Plan drafted
+  S17 PR #119 (`docs/final_red_team_plan.md`, ~14 attempts across six
+  inter-stage boundaries). Round ran S36: Boundary 1 (s1↔s2 handoff,
+  attempts 1a/1b/1c) — stop rule fired after 3 consecutive no-breaks.
+  Zero bugs found in attempts run; two bugs found by subagent code
+  inspection on queued-but-not-run attempts and closed as separate
+  fix PRs (FM-14 / contract §4.5 audit error_message credential
+  redactor; FM-20 / §3 dashboard snapshot one-day fallback).
+  Baseline shrink round (same session) closed 10 of 13 IDs: FM-02,
+  FM-16, FM-18, FM-20, R-01, R-03–R-07. 3 remain, deferred to cutover
+  smoke per plan §6: FM-15, FM-17, FM-19 — each requires live BQ /
+  Cloud Run observation to prove. See `tests/adversarial/FINAL_ROUND.md`
+  for the full log.
 - [ ] **Merge and cutover** (§1.2), done by the author. D3 and D5 happen
   here.
 - [ ] **v1** (§1.1).

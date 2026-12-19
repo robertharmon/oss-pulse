@@ -4,31 +4,29 @@
 # (docs/roadmap.md §1.1). CODEOWNERS-protected.
 
 # Ingest, roadmap M3
-FM-02
-FM-18
+# FM-02 covered by tests/adversarial/test_final_fm02_late_hour_retry.py
+# (M7 final red-team round baseline shrink, 2026-12-18).
+# FM-18 covered by tests/ingest/test_run_once.py::test_ingest_exception_isolated_as_fm18_and_loop_continues
+# (marker on stub in tests/adversarial/test_final_baseline_markers.py).
 
-# dbt and operations, roadmap M4 (FM-15, FM-16, FM-19) and M6 (FM-20)
+# dbt and operations, roadmap M4 (FM-15, FM-19) and M6 (FM-20)
 # FM-07 covered by tests/adversarial/test_m4_fm07_unknown_event_type_passes_ingest.py
 # (M4 red-team round 1, 2026-12-17).
 # FM-11 covered by stg_events unit tests (test_out_of_range_*,
 # test_rule_precedence_suppressed_before_out_of_range).
+# FM-16 covered by tests/language_lookup/test_github_api.py::test_parse_response_404_empty_body
+# (marker on stub in tests/adversarial/test_final_baseline_markers.py).
+# FM-20 covered by tests/dashboard/test_app.py TestSnapshotFallback (marker on
+# stub in tests/adversarial/test_final_baseline_markers.py; fix landed S36 PR).
 FM-15
-# FM-16 came off *pending* with ADR 0006 (2026-12-07); its test lands with
-# the language_lookup/ package (roadmap M4 sub-item (a)).
-FM-16
 FM-17
 FM-19
-FM-20
 
 # Reconciliation counts, roadmap M3 (R-01) and M4
-R-01
+# R-01 covered by dbt/tests/r01_ingest_row_counts.sql tagged R-01.
 # R-02 covered by stg_events unit tests (test_suppressed_*,
 # test_duplicate_*, test_rule_precedence_*).
-R-03
-R-04
-R-05
-R-06
-R-07
+# R-03..R-07 covered by dbt/tests/r{03..07}_*.sql, each tagged with its ID.
 
 # Metamorphic relations, roadmap M4
 # M-01 covered by tests/integration/test_ingest_idempotency_m01.py

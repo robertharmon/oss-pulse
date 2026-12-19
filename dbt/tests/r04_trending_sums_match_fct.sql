@@ -7,7 +7,7 @@
 --
 -- Universe: every distinct `as_of_date` present in the mart.
 
-{{ config(tags=['reconciliation']) }}
+{{ config(tags=['reconciliation', 'R-04']) }}
 
 with mart_sums as (
     select

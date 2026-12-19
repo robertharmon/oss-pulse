@@ -7,7 +7,7 @@
 -- Window: event_hour within the last 72 hours (matches raw retention,
 -- §4.1). Empty dev tables → zero violation rows (trivially pass).
 
-{{ config(tags=['reconciliation']) }}
+{{ config(tags=['reconciliation', 'R-01']) }}
 
 with latest_success as (
     select
