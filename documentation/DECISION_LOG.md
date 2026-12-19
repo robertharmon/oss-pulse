@@ -1,6 +1,6 @@
 # Decision Log
 
-> **35 sessions**, most recent 2026-12-18. A session-indexed history of
+> **36 sessions**, most recent 2026-12-18. A session-indexed history of
 > the project organized by subsystem. Each entry summarizes the
 > motivating question and the outcome — read the linked session doc for
 > full detail.
@@ -44,6 +44,7 @@
 | 33 | 2026-12-18 | [Terraform Test Scaffolding And Coverage](Session33_20261218_terraform_test_scaffolding_and_coverage.md) | Infrastructure & Cloud / Foundation & Governance |
 | 34 | 2026-12-18 | [Terraform Test Coverage Cap](Session34_20261218_terraform_test_coverage_cap.md) | Infrastructure & Cloud |
 | 35 | 2026-12-18 | [M7 Deploy And Alerting Wiring](Session35_20261218_m7_deploy_and_alerting_wiring.md) | Orchestration & Observability / Infrastructure & Cloud |
+| 36 | 2026-12-18 | [Final Red-Team Round And Baseline Shrink](Session36_20261218_final_red_team_and_baseline_shrink.md) | Data Ingestion / Orchestration & Observability / Foundation & Governance |
 
 ---
 
@@ -337,6 +338,30 @@ CLAUDE.md, ADRs, session docs.
   other Tier 3 docs clean. Session doubles as the first
   exercise of the new rule — every tracker got its update in
   the same session as the doc.
+
+- **S36** `final red-team round and baseline shrink` — Run the
+  M7 final red-team round (plan drafted S17 PR #119). Four PRs.
+  **#219** round proper: 3 attempts from plan §2.1 (highest-
+  priority boundary — s1↔s2 handoff), stop rule fired after 3 no-
+  breaks. 0 bugs found in attempts run. **#220, #221** fix PRs for
+  2 contract-spec gaps the subagent inspection surfaced on
+  queued-but-not-run attempts: `build_audit_row` copying
+  `error_message` verbatim (contract §4.5 "Never contains
+  credentials"); `_latest_snapshot_date` returning yesterday only
+  (contract FM-20 "falls back once to the day before"). Both as
+  proper red → green TDD with new patterns per repo (6-pattern
+  credential redactor; one-day snapshot fallback helper). **#222**
+  baseline shrink: closed 10 of 13 IDs (FM-02, FM-16, FM-18, FM-20
+  Python; R-01, R-03-R-07 dbt tags); 3 remain (FM-15, FM-17, FM-19
+  — each needs live BQ / Cloud Run to observe) and are explicitly
+  deferred to cutover smoke per plan §6. Introduces the
+  marker-stub pattern: `@pytest.mark.failure_mode(...)` on new
+  one-line stubs under `tests/adversarial/` (red-proof-exempt),
+  not on existing test functions (where the decorator would
+  change the function's AST and trip red-proof). Verifier state
+  at session end: `34 live IDs, 31 covered, 3 on the baseline`.
+  M7 Final red-team round `[~]` → `[x]`. Cutover is now one
+  2-hour author session + a handful of author prep PRs away.
 
 - **S33** `terraform test scaffolding + latent S32 bug` —
   Session also surfaced and fixed a latent bug in S32 PR #200's
